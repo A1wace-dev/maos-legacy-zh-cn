@@ -1,0 +1,28 @@
+.local_py/
+.vs/
+**/bin/
+**/obj/
+**/__pycache__/
+*.pyc
+*.log
+*.gguf
+
+Mao's Legacy/
+Mao's Legacy ZH Clean/
+Mao's Legacy Patch Install Test/
+dist/
+runtime_patch/build/
+
+tools/*.exe
+translation/save_string_map.tsv
+translation/strings*.csv
+translation/scene_strings*.csv
+translation/line_maps/
+translation/textassets_after*/
+translation/textassets_runtime_check/
+translation/textassets/*_ru.txt
+translation/textassets_zh/*_ru.txt
+translation/managed/*_ru.*
+translation/managed/managed_methods_literals.jsonl
+translation/managed/*audit.json
+translation/visible-english-audit.json

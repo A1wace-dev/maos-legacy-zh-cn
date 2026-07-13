@@ -1,0 +1,513 @@
+[
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 265,
+    "name": "Events_en_1",
+    "file": "265_Events_en_1.txt",
+    "chars": 301
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 266,
+    "name": "Politics_leader1",
+    "file": "266_Politics_leader1.txt",
+    "chars": 13
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 267,
+    "name": "Data1",
+    "file": "267_Data1.txt",
+    "chars": 691
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 268,
+    "name": "Part21_ru",
+    "file": "268_Part21_ru.txt",
+    "chars": 231
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 269,
+    "name": "new_modify_texts_en",
+    "file": "269_new_modify_texts_en.txt",
+    "chars": 624
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 270,
+    "name": "polit_names7_ru",
+    "file": "270_polit_names7_ru.txt",
+    "chars": 214
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 271,
+    "name": "new_event_text_en",
+    "file": "271_new_event_text_en.txt",
+    "chars": 4087
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 272,
+    "name": "Country_data_1",
+    "file": "272_Country_data_1.txt",
+    "chars": 4437
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 273,
+    "name": "Part7_en",
+    "file": "273_Part7_en.txt",
+    "chars": 236
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 274,
+    "name": "polit_names1_en",
+    "file": "274_polit_names1_en.txt",
+    "chars": 248
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 275,
+    "name": "polit_names21_en",
+    "file": "275_polit_names21_en.txt",
+    "chars": 284
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 276,
+    "name": "Part1_ru",
+    "file": "276_Part1_ru.txt",
+    "chars": 258
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 277,
+    "name": "polit_surnames7_en",
+    "file": "277_polit_surnames7_en.txt",
+    "chars": 347
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 278,
+    "name": "Data21",
+    "file": "278_Data21.txt",
+    "chars": 697
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 279,
+    "name": "polit_surnames1_en",
+    "file": "279_polit_surnames1_en.txt",
+    "chars": 357
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 280,
+    "name": "Doctr_ru",
+    "file": "280_Doctr_ru.txt",
+    "chars": 744
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 281,
+    "name": "Politics_inf21",
+    "file": "281_Politics_inf21.txt",
+    "chars": 367
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 282,
+    "name": "Party_data_1",
+    "file": "282_Party_data_1.txt",
+    "chars": 56
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 283,
+    "name": "Traits21_en",
+    "file": "283_Traits21_en.txt",
+    "chars": 191
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 284,
+    "name": "Opis_en",
+    "file": "284_Opis_en.txt",
+    "chars": 1721
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 285,
+    "name": "Traits21_ru",
+    "file": "285_Traits21_ru.txt",
+    "chars": 247
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 286,
+    "name": "Traits7_en",
+    "file": "286_Traits7_en.txt",
+    "chars": 191
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 287,
+    "name": "Politics_inf7",
+    "file": "287_Politics_inf7.txt",
+    "chars": 338
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 288,
+    "name": "old_modify_opis_ru",
+    "file": "288_old_modify_opis_ru.txt",
+    "chars": 10125
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 289,
+    "name": "Data7",
+    "file": "289_Data7.txt",
+    "chars": 693
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 290,
+    "name": "polit_surnames21_en",
+    "file": "290_polit_surnames21_en.txt",
+    "chars": 347
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 291,
+    "name": "new_focuses_texts_en",
+    "file": "291_new_focuses_texts_en.txt",
+    "chars": 12469
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 292,
+    "name": "Country_ru",
+    "file": "292_Country_ru.txt",
+    "chars": 1056
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 293,
+    "name": "StartModiefs7",
+    "file": "293_StartModiefs7.txt",
+    "chars": 19
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 294,
+    "name": "Country_data_21",
+    "file": "294_Country_data_21.txt",
+    "chars": 4392
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 295,
+    "name": "Events_ru_1",
+    "file": "295_Events_ru_1.txt",
+    "chars": 275
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 296,
+    "name": "polit_surnames21_ru",
+    "file": "296_polit_surnames21_ru.txt",
+    "chars": 393
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 297,
+    "name": "Events_ru_21",
+    "file": "297_Events_ru_21.txt",
+    "chars": 275
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 298,
+    "name": "Country_data_7",
+    "file": "298_Country_data_7.txt",
+    "chars": 4392
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 299,
+    "name": "Politics_leader7",
+    "file": "299_Politics_leader7.txt",
+    "chars": 13
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 300,
+    "name": "old_modify_opis_en",
+    "file": "300_old_modify_opis_en.txt",
+    "chars": 10900
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 301,
+    "name": "Science_21",
+    "file": "301_Science_21.txt",
+    "chars": 19
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 302,
+    "name": "Part1_en",
+    "file": "302_Part1_en.txt",
+    "chars": 236
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 303,
+    "name": "new_modify_opis_ru",
+    "file": "303_new_modify_opis_ru.txt",
+    "chars": 2306
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 304,
+    "name": "Party_data_7",
+    "file": "304_Party_data_7.txt",
+    "chars": 56
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 305,
+    "name": "old_modify_text_ru",
+    "file": "305_old_modify_text_ru.txt",
+    "chars": 1661
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 306,
+    "name": "Party_data_21",
+    "file": "306_Party_data_21.txt",
+    "chars": 56
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 307,
+    "name": "polit_names21_ru",
+    "file": "307_polit_names21_ru.txt",
+    "chars": 287
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 308,
+    "name": "Science_1",
+    "file": "308_Science_1.txt",
+    "chars": 19
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 309,
+    "name": "Events_text_ru",
+    "file": "309_Events_text_ru.txt",
+    "chars": 488405
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 310,
+    "name": "Politics_leader21",
+    "file": "310_Politics_leader21.txt",
+    "chars": 14
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 311,
+    "name": "new_modify_opis_en",
+    "file": "311_new_modify_opis_en.txt",
+    "chars": 2682
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 312,
+    "name": "new_texts_ru",
+    "file": "312_new_texts_ru.txt",
+    "chars": 388852
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 313,
+    "name": "new_focuses_texts_ru",
+    "file": "313_new_focuses_texts_ru.txt",
+    "chars": 11365
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 314,
+    "name": "Opis_ru",
+    "file": "314_Opis_ru.txt",
+    "chars": 1523
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 315,
+    "name": "new_texts_en",
+    "file": "315_new_texts_en.txt",
+    "chars": 404433
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 316,
+    "name": "StartModiefs1",
+    "file": "316_StartModiefs1.txt",
+    "chars": 22
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 317,
+    "name": "Science_7",
+    "file": "317_Science_7.txt",
+    "chars": 19
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 318,
+    "name": "Traits1_ru",
+    "file": "318_Traits1_ru.txt",
+    "chars": 192
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 319,
+    "name": "LineBreaking Leading Characters",
+    "file": "319_LineBreaking_Leading_Characters.txt",
+    "chars": 41
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 320,
+    "name": "other_text_ru",
+    "file": "320_other_text_ru.txt",
+    "chars": 26792
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 321,
+    "name": "new_modify_texts_ru",
+    "file": "321_new_modify_texts_ru.txt",
+    "chars": 582
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 322,
+    "name": "Traits1_en",
+    "file": "322_Traits1_en.txt",
+    "chars": 191
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 323,
+    "name": "other_text_en",
+    "file": "323_other_text_en.txt",
+    "chars": 26315
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 324,
+    "name": "polit_names1_ru",
+    "file": "324_polit_names1_ru.txt",
+    "chars": 229
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 325,
+    "name": "Doctr_en",
+    "file": "325_Doctr_en.txt",
+    "chars": 662
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 326,
+    "name": "polit_names7_en",
+    "file": "326_polit_names7_en.txt",
+    "chars": 233
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 327,
+    "name": "Country_en",
+    "file": "327_Country_en.txt",
+    "chars": 1050
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 328,
+    "name": "StartModiefs21",
+    "file": "328_StartModiefs21.txt",
+    "chars": 19
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 329,
+    "name": "Part7_ru",
+    "file": "329_Part7_ru.txt",
+    "chars": 258
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 330,
+    "name": "South_data",
+    "file": "330_South_data.txt",
+    "chars": 750
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 331,
+    "name": "Events_text_en",
+    "file": "331_Events_text_en.txt",
+    "chars": 494784
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 332,
+    "name": "old_modify_text_en",
+    "file": "332_old_modify_text_en.txt",
+    "chars": 1737
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 333,
+    "name": "polit_surnames7_ru",
+    "file": "333_polit_surnames7_ru.txt",
+    "chars": 328
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 334,
+    "name": "polit_surnames1_ru",
+    "file": "334_polit_surnames1_ru.txt",
+    "chars": 337
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 335,
+    "name": "LineBreaking Following Characters",
+    "file": "335_LineBreaking_Following_Characters.txt",
+    "chars": 97
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 336,
+    "name": "Traits7_ru",
+    "file": "336_Traits7_ru.txt",
+    "chars": 192
+  },
+  {
+    "asset": "China_Data/resources.assets",
+    "path_id": 337,
+    "name": "Politics_inf1",
+    "file": "337_Politics_inf1.txt",
+    "chars": 338
+  }
+]
