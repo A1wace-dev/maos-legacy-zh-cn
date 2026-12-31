@@ -1,45 +1,52 @@
 # Mao's Legacy 简体中文补丁
 
-这是 Mao's Legacy Steam 版 1.8.5 的简体中文补丁。补丁占用英文语言槽，不修改 Unity 资源文件，也不包含游戏本体。
+这是面向 **Mao's Legacy Steam 最新版 1.8.5**（并兼容同系列小更新）的简体中文补丁。补丁占用英文语言槽，不修改 Unity 资源文件，也不包含游戏本体。
 
-> [!WARNING]
-> **这是测试版，可能仍存在较多问题。** 包括但不限于漏译、误译、文字越界、特殊事件显示异常、按钮兼容问题或与其他模组冲突。安装前请备份存档；遇到问题时请附上截图、事件名称和复现步骤提交 Issue。
+> [!IMPORTANT]
+> 请务必从右侧 **Releases** 页面下载正式发布的补丁压缩包（`MaoLegacyZH-*.zip`），**不要**下载仓库源码压缩包（`Source code`）。解压时请保留 `_MaoLegacyZhPatch` 和 `MaoLegacyZH` 子文件夹结构。
 
-当前预览版已处理 24 个英文 TextAsset、2375 条程序集字符串和 7329 条运行时显示映射。国家名使用兼容旧版 Unity 的中文字体镜像，长事件会自动按中文标点换行。保存、读取、设置、菜单、事件选项和动态组合文本同样走英文源替换。
+当前版本处理了 24 个英文 TextAsset、2375 条程序集字符串与 7245 条运行时显示映射，采用索引化 O(1) 翻译缓存与 8 字节滚动锚点检索（`anchors.map` 从 41.6 MB 压缩至 448 KB），显著消除运行时轮询卡顿；同时修复了 TMP 镜像残影、IMGUI 默认字号过大、短词碎片误替换与含空格/单引号路径无法安装等问题。
 
 ## 安装
 
-从 Releases 下载 `MaoLegacyZH-1.8.5-zh-CN-preview.zip`，把压缩包内全部文件复制到 `China.exe` 所在目录，再双击 `安装汉化.cmd`。
+1. 从 [Releases](https://github.com/A1wace-dev/maos-legacy-zh-cn/releases) 下载 `MaoLegacyZH-1.8.5-zh-CN-v2.zip`。
+2. 关闭正在运行的游戏，将压缩包内**全部文件和文件夹**解压复制到 `China.exe` 所在的游戏根目录（例如 `...\steamapps\common\Mao's Legacy\`）。
+3. 双击 `安装汉化.cmd`，看到“汉化安装完成！”后启动游戏。
 
-设置页仍显示“英语”，因为补丁使用英文槽。安装器会核对 1.8.5 原版程序集哈希；版本不符时会停止，不会写入未知版本。其他修改以下文件的模组不能同时使用：
+设置页仍显示“英语”（或中文提示）属于正常现象，因为补丁占用英文语言槽，请保持不要切换。安装器会自动识别原版 1.8.5 程序集；如遇到 32/64 位构建差异或 Steam 小更新，会启用通用 IL 兼容模式并在确认核心钩子完整后安全写入，同时自动备份原版（`*.original`）。如 Steam 后续更新游戏，重新运行一次 `安装汉化.cmd` 即可自动基于新版程序集重新备份并注入。
+
+其他同时修改以下文件的模组不能与本补丁同时使用：
 
 - `Assembly-CSharp.dll`
 - `Assembly-CSharp-firstpass.dll`
 - `NewResolutionDialog.dll`
 
-双击 `卸载汉化.cmd` 可恢复安装时保存的原版程序集。卸载器不会删除 `NewData` 存档。
+## 卸载
 
-## 已验证内容
-
-发布包在一份全新的 Steam 1.8.5 副本中完成过安装、启动、实际游玩和卸载测试。主菜单、地图国家名、首个长事件、四个事件选项、结果页、保存/读取详情及设置页均能显示中文并正常交互。卸载后三份程序集的 SHA-256 与原版一致。
-
-静态审计覆盖 454 条英文场景词和 4421 行英文 TextAsset；普通外文残留、俄文字母、缺失中文和格式硬错误均为 0。组织缩写如 NATO、IMF、CENTO 会保留，但正文使用中文全称。
+关闭游戏后，双击 `卸载汉化.cmd` 即可恢复安装前保存的原版程序集并清理汉化数据，不会删除 `NewData` 存档。
 
 ## 构建
 
-准备 Mao's Legacy 1.8.5 游戏目录、Python 3.10 以上版本和 .NET SDK，然后构建两个 C# 项目。运行时项目需要游戏的 `China_Data/Managed` 作为引用目录：
+需要 Python 3.10+ 与 .NET SDK（无需安装 BepInEx，也无需提前准备 Unity 编辑器）。仓库内置了与 Mao's Legacy 1.8.5 二进制签名一致的编译期 Unity 引用桩（`runtime_patch/UnityStubs/`），可直接一键完成全量构建、翻译审计与发布包打包：
 
-```powershell
-dotnet build runtime_patch\MaoLegacyZh.Patcher\MaoLegacyZh.Patcher.csproj -c Release
-dotnet build runtime_patch\MaoLegacyZh.Runtime\MaoLegacyZh.Runtime.csproj -c Release -p:GameManagedDir="C:\Games\Mao's Legacy\China_Data\Managed"
+```bash
+python tools/build_release_patch.py
 ```
 
-生成数据并运行审计：
+如果本地有游戏目录，也可以显式传入游戏路径以直接链接真实 `China_Data/Managed`：
 
 ```powershell
-python tools\build_runtime_zh_data.py "C:\Games\Mao's Legacy"
+python tools\build_release_patch.py --game-dir "C:\Games\Mao's Legacy"
+```
+
+单独运行各步骤：
+
+```powershell
+dotnet build runtime_patch\MaoLegacyZh.Patcher\MaoLegacyZh.Patcher.csproj -c Release -o runtime_patch\build\patcher
+dotnet build runtime_patch\MaoLegacyZh.Runtime\MaoLegacyZh.Runtime.csproj -c Release -o runtime_patch\build\runtime
+python tools\build_runtime_zh_data.py --out-dir dist\data\MaoLegacyZH
 python tools\audit_managed_translations.py --english
 python tools\audit_visible_english.py
 ```
 
-`MaoLegacyZh.Patcher` 从原版程序集备份重新写入钩子，因此重复安装不会叠加 IL 修改。运行时在逻辑层保持英文值，只在 TextAsset、TextMesh、UI.Text、TextMeshPro 和 IMGUI 的显示边界替换中文，避免汉化文本改变按钮判断或事件分支。
+`MaoLegacyZh.Patcher` 在修改 IL 前会执行宏展开/优化（`SimplifyMacros` / `OptimizeMacros`）并检测目标程序集是否已注入，确保重复安装不会叠加修改、游戏更新后不会用旧备份覆盖新版程序集。运行时在逻辑层保持英文原值，只在 TextAsset、TextMesh、UI.Text、TextMeshPro 和 IMGUI 的显示边界替换为简体中文，避免汉化破坏按钮判断、存档或事件分支。

@@ -5,16 +5,33 @@ using System.Linq;
 using System.Security.Cryptography;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Mono.Cecil.Rocks;
 
 namespace MaoLegacyZh.Patcher
 {
 internal static class Program
 {
+    private const string RuntimeAssemblyName = "MaoLegacyZh.Runtime";
     private const string RuntimeTypeName = "MaoLegacyZh.ZhRuntime";
+
+    private static readonly string[] TargetAssemblies =
+    {
+        "Assembly-CSharp.dll",
+        "Assembly-CSharp-firstpass.dll",
+        "NewResolutionDialog.dll",
+    };
+
+    private static readonly HashSet<string> TmpDeclaringTypes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "TMPro.TMP_Text",
+        "TMPro.TextMeshPro",
+        "TMPro.TextMeshProUGUI",
+    };
 
     private sealed class PatchResult
     {
         public string Assembly { get; private set; }
+        public bool BackupRefreshed { get; private set; }
         public int InitializeCalls { get; private set; }
         public int LanguageReads { get; private set; }
         public int FormatCalls { get; private set; }
@@ -31,6 +48,7 @@ internal static class Program
 
         public PatchResult(
             string assembly,
+            bool backupRefreshed,
             int initializeCalls,
             int languageReads,
             int formatCalls,
@@ -46,6 +64,7 @@ internal static class Program
             int tmpTextWrites)
         {
             Assembly = assembly;
+            BackupRefreshed = backupRefreshed;
             InitializeCalls = initializeCalls;
             LanguageReads = languageReads;
             FormatCalls = formatCalls;
@@ -64,81 +83,203 @@ internal static class Program
 
     public static int Main(string[] args)
     {
-        if (args.Length != 2)
+        try
         {
-            Console.Error.WriteLine("usage: MaoLegacyZh.Patcher <game-directory> <runtime-dll>");
-            return 2;
-        }
+            if (args.Length == 2 && string.Equals(args[0], "--restore", StringComparison.OrdinalIgnoreCase))
+            {
+                return Restore(args[1]);
+            }
 
-        string gameDirectory = Path.GetFullPath(args[0]);
-        string runtimeSource = Path.GetFullPath(args[1]);
-        string managedDirectory = Path.Combine(gameDirectory, "China_Data", "Managed");
-        if (!Directory.Exists(managedDirectory))
-        {
-            throw new DirectoryNotFoundException(managedDirectory);
-        }
-        if (!File.Exists(runtimeSource))
-        {
-            throw new FileNotFoundException("Runtime DLL not found", runtimeSource);
-        }
+            if (args.Length != 2)
+            {
+                Console.Error.WriteLine("usage: MaoLegacyZh.Patcher <game-directory> <runtime-dll>");
+                Console.Error.WriteLine("       MaoLegacyZh.Patcher --restore <game-directory>");
+                return 2;
+            }
 
-        string runtimeDestination = Path.Combine(managedDirectory, Path.GetFileName(runtimeSource));
-        File.Copy(runtimeSource, runtimeDestination, true);
+            string gameDirectory = Path.GetFullPath(args[0].Trim().TrimEnd('"', '\\', '/'));
+            string runtimeSource = Path.GetFullPath(args[1].Trim().Trim('"'));
+            string managedDirectory = ResolveManagedDirectory(gameDirectory);
+            if (!File.Exists(runtimeSource))
+            {
+                throw new FileNotFoundException("Runtime DLL not found", runtimeSource);
+            }
 
-        List<PatchResult> results = new List<PatchResult>();
-        foreach (string assemblyName in new[]
+            string runtimeDestination = Path.Combine(managedDirectory, Path.GetFileName(runtimeSource));
+            if (!string.Equals(
+                Path.GetFullPath(runtimeSource),
+                Path.GetFullPath(runtimeDestination),
+                StringComparison.OrdinalIgnoreCase))
+            {
+                File.Copy(runtimeSource, runtimeDestination, true);
+            }
+
+            List<PatchResult> results = new List<PatchResult>();
+            foreach (string assemblyName in TargetAssemblies)
+            {
+                string assemblyPath = Path.Combine(managedDirectory, assemblyName);
+                if (!File.Exists(assemblyPath))
+                {
+                    continue;
+                }
+
+                PatchResult result = PatchAssembly(assemblyPath, runtimeDestination, managedDirectory);
+                results.Add(result);
+            }
+
+            if (results.Count == 0)
+            {
+                throw new FileNotFoundException("No target game assemblies found in " + managedDirectory);
+            }
+
+            foreach (PatchResult result in results)
+            {
+                Console.WriteLine(
+                    $"{result.Assembly}: backupRefreshed={result.BackupRefreshed}, init={result.InitializeCalls}, " +
+                    $"language={result.LanguageReads}, format={result.FormatCalls}, " +
+                    $"gui={result.GuiCallsPatched}/{result.GuiStringCalls}, layout={result.LayoutMethodsPatched}, " +
+                    $"textasset={result.TextAssetReads}, textmesh.get={result.TextMeshReads}, " +
+                    $"textmesh.set={result.TextMeshWrites}, ui.get={result.UiTextReads}, ui.set={result.UiTextWrites}, " +
+                    $"tmp.get={result.TmpTextReads}, tmp.set={result.TmpTextWrites}");
+            }
+
+            int totalInit = results.Sum(result => result.InitializeCalls);
+            int totalLanguage = results.Sum(result => result.LanguageReads);
+            int totalTextAsset = results.Sum(result => result.TextAssetReads);
+            int totalTextWrites = results.Sum(result => result.TextMeshWrites + result.UiTextWrites + result.TmpTextWrites);
+            if (totalInit == 0 || totalLanguage == 0 || totalTextAsset == 0 || totalTextWrites == 0)
+            {
+                throw new InvalidOperationException(
+                    "Required core runtime hooks were not found; refusing incomplete patch " +
+                    $"(init={totalInit}, language={totalLanguage}, textasset={totalTextAsset}, textWrites={totalTextWrites})");
+            }
+
+            if (results.Sum(result => result.FormatCalls) == 0)
+            {
+                Console.WriteLine("warning: no String.Format calls were patched");
+            }
+            if (results.Sum(result => result.GuiCallsPatched) == 0)
+            {
+                Console.WriteLine("warning: no IMGUI calls were patched");
+            }
+            if (results.Sum(result => result.LayoutMethodsPatched) == 0)
+            {
+                Console.WriteLine("warning: no Text(string, int) layout helper methods were patched");
+            }
+
+            return 0;
+        }
+        catch (Exception exception)
         {
-            "Assembly-CSharp.dll",
-            "Assembly-CSharp-firstpass.dll",
-            "NewResolutionDialog.dll",
-        })
+            Console.Error.WriteLine("[MaoLegacyZh.Patcher] ERROR: " + exception.Message);
+            Console.Error.WriteLine(exception.ToString());
+            return 1;
+        }
+    }
+
+    private static int Restore(string rawGameDirectory)
+    {
+        string gameDirectory = Path.GetFullPath(rawGameDirectory.Trim().TrimEnd('"', '\\', '/'));
+        string managedDirectory = ResolveManagedDirectory(gameDirectory);
+        int restored = 0;
+
+        foreach (string assemblyName in TargetAssemblies)
         {
             string assemblyPath = Path.Combine(managedDirectory, assemblyName);
-            if (!File.Exists(assemblyPath))
+            string backupPath = assemblyPath + ".original";
+            if (!File.Exists(backupPath))
             {
                 continue;
             }
 
-            PatchResult result = PatchAssembly(assemblyPath, runtimeDestination, managedDirectory);
-            results.Add(result);
+            if (IsAssemblyPatched(backupPath))
+            {
+                Console.Error.WriteLine($"warning: backup {Path.GetFileName(backupPath)} appears patched; skipping");
+                continue;
+            }
+
+            File.Copy(backupPath, assemblyPath, true);
+            File.Delete(backupPath);
+            restored++;
+            Console.WriteLine($"restored {assemblyName} sha256={Sha256(assemblyPath)}");
         }
 
-        foreach (PatchResult result in results)
+        string runtimePath = Path.Combine(managedDirectory, RuntimeAssemblyName + ".dll");
+        if (File.Exists(runtimePath))
         {
-            Console.WriteLine(
-                $"{result.Assembly}: init={result.InitializeCalls}, language={result.LanguageReads}, " +
-                $"format={result.FormatCalls}, gui={result.GuiCallsPatched}/{result.GuiStringCalls}, " +
-                $"layout={result.LayoutMethodsPatched}, " +
-                $"textasset={result.TextAssetReads}, textmesh.get={result.TextMeshReads}, " +
-                $"textmesh.set={result.TextMeshWrites}, ui.get={result.UiTextReads}, ui.set={result.UiTextWrites}, " +
-                $"tmp.get={result.TmpTextReads}, tmp.set={result.TmpTextWrites}");
+            File.Delete(runtimePath);
+            Console.WriteLine("removed " + Path.GetFileName(runtimePath));
         }
 
-        if (results.Sum(result => result.InitializeCalls) == 0
-            || results.Sum(result => result.LanguageReads) == 0
-            || results.Sum(result => result.FormatCalls) == 0
-            || results.Sum(result => result.GuiCallsPatched) == 0
-            || results.Sum(result => result.LayoutMethodsPatched) == 0
-            || results.Sum(result => result.TextAssetReads) == 0
-            || results.Sum(result => result.TextMeshWrites) == 0)
-        {
-            throw new InvalidOperationException("Required runtime hooks were not found; refusing incomplete patch");
-        }
-
+        Console.WriteLine("restored_count=" + restored);
         return 0;
+    }
+
+    private static string ResolveManagedDirectory(string gameDirectory)
+    {
+        string[] candidates =
+        {
+            Path.Combine(gameDirectory, "China_Data", "Managed"),
+            Path.Combine(gameDirectory, "China.app", "Contents", "Resources", "Data", "Managed"),
+        };
+        foreach (string candidate in candidates)
+        {
+            if (Directory.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+        throw new DirectoryNotFoundException("Managed directory not found under " + gameDirectory);
+    }
+
+    private static bool IsAssemblyPatched(string assemblyPath)
+    {
+        using (ModuleDefinition module = ModuleDefinition.ReadModule(
+            assemblyPath,
+            new ReaderParameters { InMemory = true, ReadingMode = ReadingMode.Immediate }))
+        {
+            return module.AssemblyReferences.Any(reference =>
+                string.Equals(reference.Name, RuntimeAssemblyName, StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     private static PatchResult PatchAssembly(string assemblyPath, string runtimePath, string managedDirectory)
     {
         string backupPath = assemblyPath + ".original";
-        if (!File.Exists(backupPath))
+        bool currentlyPatched = IsAssemblyPatched(assemblyPath);
+        bool backupRefreshed = false;
+
+        if (!currentlyPatched)
         {
-            File.Copy(assemblyPath, backupPath);
+            // Target assembly is clean (first install or freshly updated by Steam).
+            // Always refresh the backup from this clean assembly so a stale backup
+            // from an older game version can never downgrade the game.
+            File.Copy(assemblyPath, backupPath, true);
+            backupRefreshed = true;
+        }
+        else
+        {
+            if (!File.Exists(backupPath))
+            {
+                throw new InvalidOperationException(
+                    $"{Path.GetFileName(assemblyPath)} is already patched but {Path.GetFileName(backupPath)} is missing. " +
+                    "Please verify game files in Steam and run the installer again.");
+            }
+            if (IsAssemblyPatched(backupPath))
+            {
+                throw new InvalidOperationException(
+                    $"{Path.GetFileName(backupPath)} is corrupted (already patched). " +
+                    "Please verify game files in Steam and run the installer again.");
+            }
         }
 
         DefaultAssemblyResolver resolver = new DefaultAssemblyResolver();
         resolver.AddSearchDirectory(managedDirectory);
-        resolver.AddSearchDirectory(Path.GetDirectoryName(runtimePath)!);
+        string runtimeDir = Path.GetDirectoryName(runtimePath);
+        if (!string.IsNullOrEmpty(runtimeDir))
+        {
+            resolver.AddSearchDirectory(runtimeDir);
+        }
 
         using (ModuleDefinition runtimeModule = ModuleDefinition.ReadModule(
             runtimePath,
@@ -152,191 +293,266 @@ internal static class Program
                 ReadingMode = ReadingMode.Immediate,
             }))
         {
-        TypeDefinition runtimeType = runtimeModule.GetType(RuntimeTypeName);
-        if (runtimeType == null)
-        {
-            throw new InvalidOperationException("Runtime type not found: " + RuntimeTypeName);
-        }
-
-        MethodReference initialize = Import(runtimeType, module, "Initialize", Array.Empty<string>());
-        MethodReference getIntOne = Import(runtimeType, module, "GetInt", new[] { "System.String" });
-        MethodReference getIntTwo = Import(runtimeType, module, "GetInt", new[] { "System.String", "System.Int32" });
-        MethodReference getTextAsset = Import(runtimeType, module, "GetText", new[] { "UnityEngine.TextAsset" });
-        MethodReference getTextMesh = Import(runtimeType, module, "GetText", new[] { "UnityEngine.TextMesh" });
-        MethodReference setTextMesh = Import(runtimeType, module, "SetText", new[] { "UnityEngine.TextMesh", "System.String" });
-        MethodReference getUiText = Import(runtimeType, module, "GetText", new[] { "UnityEngine.UI.Text" });
-        MethodReference setUiText = Import(runtimeType, module, "SetText", new[] { "UnityEngine.UI.Text", "System.String" });
-        MethodReference getTmpText = Import(runtimeType, module, "GetText", new[] { "TMPro.TMP_Text" });
-        MethodReference setTmpText = Import(runtimeType, module, "SetText", new[] { "TMPro.TMP_Text", "System.String" });
-        MethodReference prepareForLayout = Import(
-            runtimeType,
-            module,
-            "PrepareForLayout",
-            new[] { "System.String", "System.Int32" });
-
-        int initializeCalls = 0;
-        int languageReads = 0;
-        int formatCalls = 0;
-        int guiStringCalls = 0;
-        int guiCallsPatched = 0;
-        int layoutMethodsPatched = 0;
-        HashSet<string> unsupportedGuiCalls = new HashSet<string>(StringComparer.Ordinal);
-        int textAssetReads = 0;
-        int textMeshReads = 0;
-        int textMeshWrites = 0;
-        int uiTextReads = 0;
-        int uiTextWrites = 0;
-        int tmpTextReads = 0;
-        int tmpTextWrites = 0;
-
-        foreach (TypeDefinition type in AllTypes(module.Types))
-        {
-            foreach (MethodDefinition method in type.Methods)
+            TypeDefinition runtimeType = runtimeModule.GetType(RuntimeTypeName);
+            if (runtimeType == null)
             {
-                if (!method.HasBody)
-                {
-                    continue;
-                }
+                throw new InvalidOperationException("Runtime type not found: " + RuntimeTypeName);
+            }
 
-                if (method.Name == "Text"
-                    && method.ReturnType.FullName == "System.String"
-                    && method.Parameters.Count == 2
-                    && method.Parameters[0].ParameterType.FullName == "System.String"
-                    && method.Parameters[1].ParameterType.FullName == "System.Int32")
-                {
-                    Instruction first = method.Body.Instructions[0];
-                    ILProcessor processor = method.Body.GetILProcessor();
-                    processor.InsertBefore(first, Instruction.Create(OpCodes.Ldarg, method.Parameters[0]));
-                    processor.InsertBefore(first, Instruction.Create(OpCodes.Ldarg, method.Parameters[1]));
-                    processor.InsertBefore(first, Instruction.Create(OpCodes.Call, prepareForLayout));
-                    processor.InsertBefore(first, Instruction.Create(OpCodes.Starg, method.Parameters[0]));
-                    layoutMethodsPatched++;
-                }
+            MethodReference initialize = Import(runtimeType, module, "Initialize", Array.Empty<string>());
+            MethodReference getIntOne = Import(runtimeType, module, "GetInt", new[] { "System.String" });
+            MethodReference getIntTwo = Import(runtimeType, module, "GetInt", new[] { "System.String", "System.Int32" });
+            MethodReference getTextAsset = Import(runtimeType, module, "GetText", new[] { "UnityEngine.TextAsset" });
+            MethodReference getTextMesh = Import(runtimeType, module, "GetText", new[] { "UnityEngine.TextMesh" });
+            MethodReference setTextMesh = Import(runtimeType, module, "SetText", new[] { "UnityEngine.TextMesh", "System.String" });
+            MethodReference getUiText = Import(runtimeType, module, "GetText", new[] { "UnityEngine.UI.Text" });
+            MethodReference setUiText = Import(runtimeType, module, "SetText", new[] { "UnityEngine.UI.Text", "System.String" });
+            MethodReference getTmpText = Import(runtimeType, module, "GetText", new[] { "TMPro.TMP_Text" });
+            MethodReference setTmpText = Import(runtimeType, module, "SetText", new[] { "TMPro.TMP_Text", "System.String" });
+            MethodReference setTmpTextWithSync = TryImport(
+                runtimeType,
+                module,
+                "SetTmpText",
+                new[] { "TMPro.TMP_Text", "System.String", "System.Boolean" });
+            MethodReference prepareForLayout = TryImport(
+                runtimeType,
+                module,
+                "PrepareForLayout",
+                new[] { "System.String", "System.Int32" });
 
-                if (method.Name == "Awake")
-                {
-                    method.Body.Instructions.Insert(0, Instruction.Create(OpCodes.Call, initialize));
-                    initializeCalls++;
-                }
+            int initializeCalls = 0;
+            int languageReads = 0;
+            int formatCalls = 0;
+            int guiStringCalls = 0;
+            int guiCallsPatched = 0;
+            int layoutMethodsPatched = 0;
+            HashSet<string> unsupportedGuiCalls = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> unsupportedFormatCalls = new HashSet<string>(StringComparer.Ordinal);
+            int textAssetReads = 0;
+            int textMeshReads = 0;
+            int textMeshWrites = 0;
+            int uiTextReads = 0;
+            int uiTextWrites = 0;
+            int tmpTextReads = 0;
+            int tmpTextWrites = 0;
 
-                foreach (Instruction instruction in method.Body.Instructions)
+            foreach (TypeDefinition type in AllTypes(module.Types))
+            {
+                foreach (MethodDefinition method in type.Methods)
                 {
-                    MethodReference called = instruction.Operand as MethodReference;
-                    if (called == null)
+                    if (!method.HasBody || method.Body.Instructions.Count == 0)
                     {
                         continue;
                     }
 
-                    MethodReference replacement = null;
-                    string declaringType = called.DeclaringType.FullName;
-                    if (declaringType == "UnityEngine.PlayerPrefs" && called.Name == "GetInt")
+                    bool modified = false;
+                    bool shouldPatchLayout = prepareForLayout != null
+                        && method.Name == "Text"
+                        && method.ReturnType.FullName == "System.String"
+                        && method.Parameters.Count == 2
+                        && method.Parameters[0].ParameterType.FullName == "System.String"
+                        && method.Parameters[1].ParameterType.FullName == "System.Int32";
+                    bool shouldPatchAwake = !method.IsStatic
+                        && method.Name == "Awake"
+                        && method.Parameters.Count == 0;
+
+                    if (shouldPatchLayout || shouldPatchAwake)
                     {
-                        replacement = called.Parameters.Count == 1 ? getIntOne : getIntTwo;
-                        languageReads++;
-                    }
-                    else if (declaringType == "System.String" && called.Name == "Format")
-                    {
-                        replacement = Import(
-                            runtimeType,
-                            module,
-                            "Format",
-                            called.Parameters.Select(parameter => parameter.ParameterType.FullName).ToArray());
-                        formatCalls++;
-                    }
-                    else if ((declaringType == "UnityEngine.GUI" || declaringType == "UnityEngine.GUILayout")
-                        && called.Parameters.Any(parameter =>
-                            parameter.ParameterType.FullName == "System.String"
-                            || parameter.ParameterType.FullName == "System.String[]"
-                            || parameter.ParameterType.FullName == "UnityEngine.GUIContent"
-                            || parameter.ParameterType.FullName == "UnityEngine.GUIContent[]"))
-                    {
-                        guiStringCalls++;
-                        replacement = TryImport(
-                            runtimeType,
-                            module,
-                            "Gui" + called.Name,
-                            called.Parameters.Select(parameter => parameter.ParameterType.FullName).ToArray());
-                        if (replacement != null)
+                        method.Body.SimplifyMacros();
+                        Instruction first = method.Body.Instructions[0];
+                        ILProcessor processor = method.Body.GetILProcessor();
+
+                        if (shouldPatchLayout)
                         {
-                            guiCallsPatched++;
+                            processor.InsertBefore(first, Instruction.Create(OpCodes.Ldarg, method.Parameters[0]));
+                            processor.InsertBefore(first, Instruction.Create(OpCodes.Ldarg, method.Parameters[1]));
+                            processor.InsertBefore(first, Instruction.Create(OpCodes.Call, prepareForLayout));
+                            processor.InsertBefore(first, Instruction.Create(OpCodes.Starg, method.Parameters[0]));
+                            layoutMethodsPatched++;
+                            modified = true;
                         }
-                        else
+
+                        if (shouldPatchAwake)
                         {
-                            unsupportedGuiCalls.Add(
-                                declaringType + "." + called.Name + "(" + string.Join(", ",
-                                    called.Parameters.Select(parameter => parameter.ParameterType.FullName)) + ")");
+                            processor.InsertBefore(first, Instruction.Create(OpCodes.Call, initialize));
+                            initializeCalls++;
+                            modified = true;
                         }
-                    }
-                    else if (declaringType == "UnityEngine.TextAsset" && called.Name == "get_text")
-                    {
-                        replacement = getTextAsset;
-                        textAssetReads++;
-                    }
-                    else if (declaringType == "UnityEngine.TextMesh" && called.Name == "get_text")
-                    {
-                        replacement = getTextMesh;
-                        textMeshReads++;
-                    }
-                    else if (declaringType == "UnityEngine.TextMesh" && called.Name == "set_text")
-                    {
-                        replacement = setTextMesh;
-                        textMeshWrites++;
-                    }
-                    else if (declaringType == "UnityEngine.UI.Text" && called.Name == "get_text")
-                    {
-                        replacement = getUiText;
-                        uiTextReads++;
-                    }
-                    else if (declaringType == "UnityEngine.UI.Text" && called.Name == "set_text")
-                    {
-                        replacement = setUiText;
-                        uiTextWrites++;
-                    }
-                    else if (declaringType == "TMPro.TMP_Text" && called.Name == "get_text")
-                    {
-                        replacement = getTmpText;
-                        tmpTextReads++;
-                    }
-                    else if (declaringType == "TMPro.TMP_Text" && called.Name == "set_text")
-                    {
-                        replacement = setTmpText;
-                        tmpTextWrites++;
                     }
 
-                    if (replacement != null)
+                    foreach (Instruction instruction in method.Body.Instructions)
                     {
-                        instruction.OpCode = OpCodes.Call;
-                        instruction.Operand = replacement;
+                        if (instruction.OpCode != OpCodes.Call && instruction.OpCode != OpCodes.Callvirt)
+                        {
+                            continue;
+                        }
+
+                        MethodReference called = instruction.Operand as MethodReference;
+                        if (called == null)
+                        {
+                            continue;
+                        }
+
+                        MethodReference replacement = null;
+                        string declaringType = called.DeclaringType.FullName;
+
+                        if (declaringType == "UnityEngine.PlayerPrefs" && called.Name == "GetInt")
+                        {
+                            if (called.Parameters.Count == 1
+                                && called.Parameters[0].ParameterType.FullName == "System.String")
+                            {
+                                replacement = getIntOne;
+                                languageReads++;
+                            }
+                            else if (called.Parameters.Count == 2
+                                && called.Parameters[0].ParameterType.FullName == "System.String"
+                                && called.Parameters[1].ParameterType.FullName == "System.Int32")
+                            {
+                                replacement = getIntTwo;
+                                languageReads++;
+                            }
+                        }
+                        else if (declaringType == "System.String" && called.Name == "Format")
+                        {
+                            string[] paramTypes = called.Parameters
+                                .Select(parameter => parameter.ParameterType.FullName)
+                                .ToArray();
+                            replacement = TryImport(runtimeType, module, "Format", paramTypes);
+                            if (replacement != null)
+                            {
+                                formatCalls++;
+                            }
+                            else
+                            {
+                                unsupportedFormatCalls.Add(
+                                    "System.String.Format(" + string.Join(", ", paramTypes) + ")");
+                            }
+                        }
+                        else if ((declaringType == "UnityEngine.GUI" || declaringType == "UnityEngine.GUILayout")
+                            && called.Parameters.Any(parameter =>
+                                parameter.ParameterType.FullName == "System.String"
+                                || parameter.ParameterType.FullName == "System.String[]"
+                                || parameter.ParameterType.FullName == "UnityEngine.GUIContent"
+                                || parameter.ParameterType.FullName == "UnityEngine.GUIContent[]"))
+                        {
+                            guiStringCalls++;
+                            string[] paramTypes = called.Parameters
+                                .Select(parameter => parameter.ParameterType.FullName)
+                                .ToArray();
+                            replacement = TryImport(runtimeType, module, "Gui" + called.Name, paramTypes);
+                            if (replacement != null)
+                            {
+                                guiCallsPatched++;
+                            }
+                            else
+                            {
+                                unsupportedGuiCalls.Add(
+                                    declaringType + "." + called.Name + "(" + string.Join(", ", paramTypes) + ")");
+                            }
+                        }
+                        else if (declaringType == "UnityEngine.TextAsset" && called.Name == "get_text")
+                        {
+                            replacement = getTextAsset;
+                            textAssetReads++;
+                        }
+                        else if (declaringType == "UnityEngine.TextMesh" && called.Name == "get_text")
+                        {
+                            replacement = getTextMesh;
+                            textMeshReads++;
+                        }
+                        else if (declaringType == "UnityEngine.TextMesh" && called.Name == "set_text")
+                        {
+                            replacement = setTextMesh;
+                            textMeshWrites++;
+                        }
+                        else if (declaringType == "UnityEngine.UI.Text" && called.Name == "get_text")
+                        {
+                            replacement = getUiText;
+                            uiTextReads++;
+                        }
+                        else if (declaringType == "UnityEngine.UI.Text" && called.Name == "set_text")
+                        {
+                            replacement = setUiText;
+                            uiTextWrites++;
+                        }
+                        else if (TmpDeclaringTypes.Contains(declaringType))
+                        {
+                            if (called.Name == "get_text" && called.Parameters.Count == 0)
+                            {
+                                replacement = getTmpText;
+                                tmpTextReads++;
+                            }
+                            else if (called.Name == "set_text"
+                                && called.Parameters.Count == 1
+                                && called.Parameters[0].ParameterType.FullName == "System.String")
+                            {
+                                replacement = setTmpText;
+                                tmpTextWrites++;
+                            }
+                            else if (called.Name == "SetText"
+                                && called.Parameters.Count == 1
+                                && called.Parameters[0].ParameterType.FullName == "System.String")
+                            {
+                                replacement = setTmpText;
+                                tmpTextWrites++;
+                            }
+                            else if (called.Name == "SetText"
+                                && setTmpTextWithSync != null
+                                && called.Parameters.Count == 2
+                                && called.Parameters[0].ParameterType.FullName == "System.String"
+                                && called.Parameters[1].ParameterType.FullName == "System.Boolean")
+                            {
+                                replacement = setTmpTextWithSync;
+                                tmpTextWrites++;
+                            }
+                        }
+
+                        if (replacement != null)
+                        {
+                            instruction.OpCode = OpCodes.Call;
+                            instruction.Operand = replacement;
+                            modified = true;
+                        }
+                    }
+
+                    if (modified)
+                    {
+                        method.Body.OptimizeMacros();
                     }
                 }
             }
-        }
 
-        string temporaryPath = assemblyPath + ".tmp";
-        module.Write(temporaryPath, new WriterParameters { WriteSymbols = false });
-        File.Copy(temporaryPath, assemblyPath, true);
-        File.Delete(temporaryPath);
+            string temporaryPath = assemblyPath + ".tmp";
+            module.Write(temporaryPath, new WriterParameters { WriteSymbols = false });
+            File.Copy(temporaryPath, assemblyPath, true);
+            File.Delete(temporaryPath);
 
-        Console.WriteLine($"patched {Path.GetFileName(assemblyPath)} sha256={Sha256(assemblyPath)}");
-        foreach (string signature in unsupportedGuiCalls.OrderBy(value => value, StringComparer.Ordinal))
-        {
-            Console.WriteLine("unsupported gui call: " + signature);
-        }
-        return new PatchResult(
-            Path.GetFileName(assemblyPath),
-            initializeCalls,
-            languageReads,
-            formatCalls,
-            guiStringCalls,
-            guiCallsPatched,
-            layoutMethodsPatched,
-            textAssetReads,
-            textMeshReads,
-            textMeshWrites,
-            uiTextReads,
-            uiTextWrites,
-            tmpTextReads,
-            tmpTextWrites);
+            Console.WriteLine($"patched {Path.GetFileName(assemblyPath)} sha256={Sha256(assemblyPath)}");
+            foreach (string signature in unsupportedGuiCalls.OrderBy(value => value, StringComparer.Ordinal))
+            {
+                Console.WriteLine("unsupported gui call: " + signature);
+            }
+            foreach (string signature in unsupportedFormatCalls.OrderBy(value => value, StringComparer.Ordinal))
+            {
+                Console.WriteLine("unsupported format call: " + signature);
+            }
+
+            return new PatchResult(
+                Path.GetFileName(assemblyPath),
+                backupRefreshed,
+                initializeCalls,
+                languageReads,
+                formatCalls,
+                guiStringCalls,
+                guiCallsPatched,
+                layoutMethodsPatched,
+                textAssetReads,
+                textMeshReads,
+                textMeshWrites,
+                uiTextReads,
+                uiTextWrites,
+                tmpTextReads,
+                tmpTextWrites);
         }
     }
 

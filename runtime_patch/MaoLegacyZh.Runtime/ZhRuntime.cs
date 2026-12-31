@@ -16,17 +16,33 @@ namespace MaoLegacyZh
             public T Target;
             public string Logical;
             public string Display;
+            public bool Changed;
         }
 
         private sealed class AnchorEntry
         {
             public string Anchor;
-            public string Source;
+            public string Target;
+            public int SourceLength;
         }
+
+        private const int MaxDynamicTranslations = 8192;
+        private const int MaxTranslationCache = 16384;
+        private const int MaxUntranslatedSamples = 40;
+        private const string TrailingPunctuation = "，。；！？、：,.;!?";
+        private const string NoLineStartChars = "，。；！？、：,.;!?）」』》】\"'%]";
 
         private static readonly Dictionary<string, string> Translations =
             new Dictionary<string, string>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, string> NormalizedTranslations =
+            new Dictionary<string, string>(StringComparer.Ordinal);
+        private static readonly List<string> IndexedTargets =
+            new List<string>();
+        private static readonly List<int> IndexedSourceLengths =
+            new List<int>();
         private static readonly Dictionary<string, string> DynamicTranslations =
+            new Dictionary<string, string>(StringComparer.Ordinal);
+        private static readonly Dictionary<string, string> TranslationCache =
             new Dictionary<string, string>(StringComparer.Ordinal);
         private static readonly Dictionary<string, string> TextAssetFiles =
             new Dictionary<string, string>(StringComparer.Ordinal);
@@ -34,8 +50,8 @@ namespace MaoLegacyZh
             new Dictionary<string, string>(StringComparer.Ordinal);
         private static readonly HashSet<string> FragmentSources =
             new HashSet<string>(StringComparer.Ordinal);
-        private static readonly List<AnchorEntry> AnchorEntries =
-            new List<AnchorEntry>();
+        private static readonly Dictionary<ulong, List<AnchorEntry>> AnchorIndex =
+            new Dictionary<ulong, List<AnchorEntry>>();
         private static readonly Dictionary<int, TextState<TextMesh>> TextMeshStates =
             new Dictionary<int, TextState<TextMesh>>();
         private static readonly Dictionary<int, TextState<Text>> UiTextStates =
@@ -52,15 +68,17 @@ namespace MaoLegacyZh
             new Dictionary<GUIStyle, GUIStyle>();
         private static readonly HashSet<string> UntranslatedSamples =
             new HashSet<string>(StringComparer.Ordinal);
-        private static readonly HashSet<string> AssignmentSamples =
-            new HashSet<string>(StringComparer.Ordinal);
 
         private static bool _initialized;
         private static string _dataRoot;
+        private static string _selectedFontName;
         private static Font _chineseFont;
+        private static Font _chineseGuiFont;
         private static TMP_FontAsset _chineseTmpFont;
         private static bool _tmpFontCreationFailed;
         private static string[] _replacementKeys = new string[0];
+        private static int _anchorCount;
+        private static int _refreshTicks;
 
         public static void Initialize()
         {
@@ -75,14 +93,13 @@ namespace MaoLegacyZh
                 PlayerPrefs.SetInt("language", 0);
                 PlayerPrefs.Save();
 
-                string gameRoot = Directory.GetParent(Application.dataPath).FullName;
-                _dataRoot = Path.Combine(gameRoot, "MaoLegacyZH");
+                _dataRoot = ResolveDataRoot();
                 LoadStringMap(Path.Combine(_dataRoot, "strings.map"));
                 LoadFragmentMap(Path.Combine(_dataRoot, "fragments.map"));
                 LoadAnchorMap(Path.Combine(_dataRoot, "anchors.map"));
                 LoadTextAssetMap(Path.Combine(_dataRoot, "textassets.map"));
                 _replacementKeys = FragmentSources
-                    .Where(value => value.Length >= 4)
+                    .Where(value => value.Length >= 5)
                     .OrderByDescending(value => value.Length)
                     .ToArray();
 
@@ -92,15 +109,42 @@ namespace MaoLegacyZh
                 host.AddComponent<ZhRuntimeBehaviour>();
 
                 Debug.Log(string.Format(
-                    "[MaoLegacyZH] initialized: {0} strings, {1} text assets, {2} anchors",
+                    "[MaoLegacyZH] initialized: {0} strings, {1} normalized, {2} fragments, {3} text assets, {4} anchors",
                     Translations.Count,
+                    NormalizedTranslations.Count,
+                    _replacementKeys.Length,
                     TextAssetFiles.Count,
-                    AnchorEntries.Count));
+                    _anchorCount));
             }
             catch (Exception exception)
             {
                 Debug.LogError("[MaoLegacyZH] initialization failed: " + exception);
             }
+        }
+
+        private static string ResolveDataRoot()
+        {
+            string dataPath = Application.dataPath;
+            DirectoryInfo parent = Directory.GetParent(dataPath);
+            if (parent != null)
+            {
+                string standard = Path.Combine(parent.FullName, "MaoLegacyZH");
+                if (Directory.Exists(standard))
+                {
+                    return standard;
+                }
+                // macOS app bundle fallback (China.app/Contents/Resources/Data -> alongside China.app)
+                if (parent.Parent != null && parent.Parent.Parent != null)
+                {
+                    string macFallback = Path.Combine(parent.Parent.Parent.FullName, "MaoLegacyZH");
+                    if (Directory.Exists(macFallback))
+                    {
+                        return macFallback;
+                    }
+                }
+                return standard;
+            }
+            return Path.Combine(dataPath, "MaoLegacyZH");
         }
 
         public static int GetInt(string key)
@@ -725,11 +769,11 @@ namespace MaoLegacyZh
                 return;
             }
 
-            string displayText = Translate(logicalText);
-            LogAssignment("TextMesh", textMesh.name, logicalText, displayText,
-                "anchor=" + textMesh.anchor + ", alignment=" + textMesh.alignment);
+            string safeLogical = logicalText ?? string.Empty;
+            string translated = Translate(safeLogical);
+            string displayText = FormatForTextMesh(safeLogical, translated);
             textMesh.text = displayText;
-            Remember(TextMeshStates, textMesh, logicalText, displayText);
+            Remember(TextMeshStates, textMesh, safeLogical, displayText);
             EnsureFont(textMesh, displayText);
         }
 
@@ -745,6 +789,7 @@ namespace MaoLegacyZh
             TextState<TextMesh> state;
             if (TextMeshStates.TryGetValue(textMesh.GetInstanceID(), out state)
                 && state.Target == textMesh
+                && state.Changed
                 && string.Equals(state.Display, current, StringComparison.Ordinal))
             {
                 return state.Logical;
@@ -761,11 +806,10 @@ namespace MaoLegacyZh
                 return;
             }
 
-            string displayText = Translate(logicalText);
-            LogAssignment("UI.Text", uiText.name, logicalText, displayText,
-                "alignment=" + uiText.alignment);
+            string safeLogical = logicalText ?? string.Empty;
+            string displayText = Translate(safeLogical);
             uiText.text = displayText;
-            Remember(UiTextStates, uiText, logicalText, displayText);
+            Remember(UiTextStates, uiText, safeLogical, displayText);
             EnsureFont(uiText, displayText);
         }
 
@@ -781,6 +825,7 @@ namespace MaoLegacyZh
             TextState<Text> state;
             if (UiTextStates.TryGetValue(uiText.GetInstanceID(), out state)
                 && state.Target == uiText
+                && state.Changed
                 && string.Equals(state.Display, current, StringComparison.Ordinal))
             {
                 return state.Logical;
@@ -797,12 +842,16 @@ namespace MaoLegacyZh
                 return;
             }
 
-            string displayText = Translate(logicalText);
-            LogAssignment("TMP", tmpText.name, logicalText, displayText,
-                "alignment=" + tmpText.alignment);
+            string safeLogical = logicalText ?? string.Empty;
+            string displayText = Translate(safeLogical);
             tmpText.text = displayText;
-            Remember(TmpTextStates, tmpText, logicalText, displayText);
+            Remember(TmpTextStates, tmpText, safeLogical, displayText);
             EnsureFont(tmpText, displayText);
+        }
+
+        public static void SetTmpText(TMP_Text tmpText, string logicalText, bool syncTextInputBox)
+        {
+            SetText(tmpText, logicalText);
         }
 
         public static string GetText(TMP_Text tmpText)
@@ -817,6 +866,7 @@ namespace MaoLegacyZh
             TextState<TMP_Text> state;
             if (TmpTextStates.TryGetValue(tmpText.GetInstanceID(), out state)
                 && state.Target == tmpText
+                && state.Changed
                 && string.Equals(state.Display, current, StringComparison.Ordinal))
             {
                 return state.Logical;
@@ -825,9 +875,15 @@ namespace MaoLegacyZh
             return current;
         }
 
-        internal static void RefreshAll()
+        internal static void RefreshAll(bool pruneDead)
         {
             Initialize();
+            _refreshTicks++;
+            if (pruneDead || (_refreshTicks % 24 == 0))
+            {
+                PruneDestroyed();
+            }
+
             foreach (TextMesh textMesh in Resources.FindObjectsOfTypeAll<TextMesh>())
             {
                 Refresh(textMesh);
@@ -849,6 +905,71 @@ namespace MaoLegacyZh
             }
         }
 
+        private static void PruneDestroyed()
+        {
+            PruneStates(TextMeshStates);
+            PruneStates(UiTextStates);
+            PruneStates(TmpTextStates);
+            PruneUnityDictionary(TmpUiMirrors);
+            PruneUnityDictionary(TmpWorldMirrors);
+        }
+
+        private static void PruneStates<T>(Dictionary<int, TextState<T>> states) where T : UnityEngine.Object
+        {
+            if (states.Count == 0)
+            {
+                return;
+            }
+
+            List<int> dead = null;
+            foreach (KeyValuePair<int, TextState<T>> pair in states)
+            {
+                if (pair.Value == null || pair.Value.Target == null)
+                {
+                    if (dead == null)
+                    {
+                        dead = new List<int>();
+                    }
+                    dead.Add(pair.Key);
+                }
+            }
+            if (dead != null)
+            {
+                foreach (int id in dead)
+                {
+                    states.Remove(id);
+                }
+            }
+        }
+
+        private static void PruneUnityDictionary<T>(Dictionary<int, T> dict) where T : UnityEngine.Object
+        {
+            if (dict.Count == 0)
+            {
+                return;
+            }
+
+            List<int> dead = null;
+            foreach (KeyValuePair<int, T> pair in dict)
+            {
+                if (pair.Value == null)
+                {
+                    if (dead == null)
+                    {
+                        dead = new List<int>();
+                    }
+                    dead.Add(pair.Key);
+                }
+            }
+            if (dead != null)
+            {
+                foreach (int id in dead)
+                {
+                    dict.Remove(id);
+                }
+            }
+        }
+
         private static void Refresh(TextMesh textMesh)
         {
             if (textMesh == null)
@@ -857,7 +978,7 @@ namespace MaoLegacyZh
             }
 
             int id = textMesh.GetInstanceID();
-            string current = textMesh.text;
+            string current = textMesh.text ?? string.Empty;
             TextState<TextMesh> state;
             if (TextMeshStates.TryGetValue(id, out state)
                 && state.Target == textMesh
@@ -868,12 +989,13 @@ namespace MaoLegacyZh
             }
 
             string translated = Translate(current);
-            if (!string.Equals(current, translated, StringComparison.Ordinal))
+            string displayText = FormatForTextMesh(current, translated);
+            if (!string.Equals(current, displayText, StringComparison.Ordinal))
             {
-                textMesh.text = translated;
-                Remember(TextMeshStates, textMesh, current, translated);
+                textMesh.text = displayText;
             }
-            EnsureFont(textMesh, translated);
+            Remember(TextMeshStates, textMesh, current, displayText);
+            EnsureFont(textMesh, displayText);
         }
 
         private static void Refresh(Text uiText)
@@ -883,8 +1005,14 @@ namespace MaoLegacyZh
                 return;
             }
 
+            // Skip mirrors created by ZhRuntime itself.
+            if (string.Equals(uiText.name, "__MaoLegacyZhUiText", StringComparison.Ordinal))
+            {
+                return;
+            }
+
             int id = uiText.GetInstanceID();
-            string current = uiText.text;
+            string current = uiText.text ?? string.Empty;
             TextState<Text> state;
             if (UiTextStates.TryGetValue(id, out state)
                 && state.Target == uiText
@@ -898,8 +1026,8 @@ namespace MaoLegacyZh
             if (!string.Equals(current, translated, StringComparison.Ordinal))
             {
                 uiText.text = translated;
-                Remember(UiTextStates, uiText, current, translated);
             }
+            Remember(UiTextStates, uiText, current, translated);
             EnsureFont(uiText, translated);
         }
 
@@ -918,7 +1046,7 @@ namespace MaoLegacyZh
                     continue;
                 }
 
-                string current = option.text;
+                string current = option.text ?? string.Empty;
                 string translated = Translate(current);
                 if (!string.Equals(current, translated, StringComparison.Ordinal))
                 {
@@ -941,7 +1069,7 @@ namespace MaoLegacyZh
             }
 
             int id = tmpText.GetInstanceID();
-            string current = tmpText.text;
+            string current = tmpText.text ?? string.Empty;
             TextState<TMP_Text> state;
             if (TmpTextStates.TryGetValue(id, out state)
                 && state.Target == tmpText
@@ -955,8 +1083,8 @@ namespace MaoLegacyZh
             if (!string.Equals(current, translated, StringComparison.Ordinal))
             {
                 tmpText.text = translated;
-                Remember(TmpTextStates, tmpText, current, translated);
             }
+            Remember(TmpTextStates, tmpText, current, translated);
             EnsureFont(tmpText, translated);
         }
 
@@ -967,17 +1095,18 @@ namespace MaoLegacyZh
             string display) where T : UnityEngine.Object
         {
             int id = target.GetInstanceID();
-            if (string.Equals(logical, display, StringComparison.Ordinal))
-            {
-                states.Remove(id);
-                return;
-            }
+            string safeLogical = logical ?? string.Empty;
+            string safeDisplay = display ?? string.Empty;
+            bool changed = !string.Equals(safeLogical, safeDisplay, StringComparison.Ordinal);
 
+            // Always remember the observed display text (even when unchanged) so
+            // RefreshAll does not re-run Translate on static numbers or already-Chinese text.
             states[id] = new TextState<T>
             {
                 Target = target,
-                Logical = logical ?? string.Empty,
-                Display = display ?? string.Empty,
+                Logical = safeLogical,
+                Display = safeDisplay,
+                Changed = changed,
             };
         }
 
@@ -991,54 +1120,613 @@ namespace MaoLegacyZh
             string translated;
             if (Translations.TryGetValue(value, out translated))
             {
-                return FinalizeTranslation(value, translated);
+                return translated;
             }
 
             lock (DynamicTranslations)
             {
                 if (DynamicTranslations.TryGetValue(value, out translated))
                 {
-                    return FinalizeTranslation(value, translated);
+                    return translated;
                 }
             }
 
-            if (value.Length >= 80 && ContainsLatin(value))
+            lock (TranslationCache)
             {
-                foreach (AnchorEntry entry in AnchorEntries)
+                if (TranslationCache.TryGetValue(value, out translated))
                 {
-                    if (entry.Source.Length * 2 >= value.Length
-                        && entry.Source.Length <= value.Length * 2
-                        && value.IndexOf(entry.Anchor, StringComparison.Ordinal) >= 0
-                        && Translations.TryGetValue(entry.Source, out translated))
+                    return translated;
+                }
+            }
+
+            translated = TranslateSlow(value);
+
+            lock (TranslationCache)
+            {
+                if (TranslationCache.Count >= MaxTranslationCache)
+                {
+                    TranslationCache.Clear();
+                }
+                TranslationCache[value] = translated;
+            }
+
+            return translated;
+        }
+
+        private static string TranslateSlow(string value)
+        {
+            // Fast path: if visible text (outside rich-text <...> tags) has no ASCII
+            // letters at all (pure numbers, symbols, or already-translated Chinese), return as-is.
+            int visibleLatin = CountVisibleLatinLetters(value);
+            if (visibleLatin == 0)
+            {
+                return value;
+            }
+
+            string translated;
+
+            // 1. Trimmed exact match preserving leading/trailing whitespace & newlines.
+            if (TryTranslateTrimmed(value, out translated))
+            {
+                return translated;
+            }
+
+            // 2. Normalized exact match (handles wrapped/multiline English with differing line breaks).
+            if (value.Length >= 20 && visibleLatin >= 10)
+            {
+                string norm = NormalizeForAnchor(value);
+                if (norm.Length >= 20 && NormalizedTranslations.TryGetValue(norm, out translated))
+                {
+                    return translated;
+                }
+
+                // 3. Indexed O(L) anchor lookup for long English texts (>= 80 chars, >= 24 visible Latin letters).
+                if (value.Length >= 80 && visibleLatin >= 24 && norm.Length >= 36)
+                {
+                    if (TryMatchAnchor(norm, value.Length, out translated))
                     {
-                        return FinalizeTranslation(value, translated);
+                        return translated;
                     }
                 }
             }
 
-            string result = value;
-            foreach (string source in _replacementKeys)
+            // 4. Multi-line structural translation (translate individual lines when full block didn't match).
+            if (value.IndexOf('\n') >= 0)
             {
-                if (result.IndexOf(source, StringComparison.Ordinal) >= 0)
+                string multilineResult;
+                if (TryTranslateByLines(value, out multilineResult))
                 {
-                    result = result.Replace(source, Translations[source]);
+                    return multilineResult;
                 }
             }
-            return FinalizeTranslation(value, result);
+
+            // 5. Structural "Label: Value" translation (e.g. "Budget: 120", "Army: 45").
+            string structural;
+            if (TryTranslateKeyValue(value, out structural))
+            {
+                return structural;
+            }
+
+            // 6. Safe tag-aware, word-boundary-aware fragment replacement for composite phrases.
+            string result = ReplaceSafeFragments(value);
+            LogUntranslatedLongText(value, result);
+            return result;
         }
 
-        private static string FinalizeTranslation(string logical, string display)
+        private static bool TryTranslateTrimmed(string value, out string translated)
         {
-            string result = string.Equals(logical, display, StringComparison.Ordinal)
-                ? display
-                : MatchLineBreaks(logical, display);
-            LogUntranslatedLongText(logical, result);
+            int start = 0;
+            int end = value.Length - 1;
+            while (start <= end && char.IsWhiteSpace(value[start]))
+            {
+                start++;
+            }
+            while (end >= start && char.IsWhiteSpace(value[end]))
+            {
+                end--;
+            }
+
+            if (start == 0 && end == value.Length - 1)
+            {
+                translated = null;
+                return false;
+            }
+
+            if (start > end)
+            {
+                translated = value;
+                return true;
+            }
+
+            string core = value.Substring(start, end - start + 1);
+            string coreTranslated;
+            if (Translations.TryGetValue(core, out coreTranslated))
+            {
+                translated = value.Substring(0, start) + coreTranslated + value.Substring(end + 1);
+                return true;
+            }
+
+            lock (DynamicTranslations)
+            {
+                if (DynamicTranslations.TryGetValue(core, out coreTranslated))
+                {
+                    translated = value.Substring(0, start) + coreTranslated + value.Substring(end + 1);
+                    return true;
+                }
+            }
+
+            translated = null;
+            return false;
+        }
+
+        private static bool TryTranslateByLines(string value, out string result)
+        {
+            string[] lines = value.Split('\n');
+            if (lines.Length <= 1 || lines.Length > 64)
+            {
+                result = value;
+                return false;
+            }
+
+            bool anyChanged = false;
+            StringBuilder builder = new StringBuilder(value.Length);
+            for (int index = 0; index < lines.Length; index++)
+            {
+                if (index > 0)
+                {
+                    builder.Append('\n');
+                }
+                string line = lines[index];
+                if (line.Length == 0 || CountVisibleLatinLetters(line) == 0)
+                {
+                    builder.Append(line);
+                    continue;
+                }
+
+                string lineTranslated;
+                if (Translations.TryGetValue(line, out lineTranslated)
+                    || TryTranslateTrimmed(line, out lineTranslated)
+                    || TryTranslateKeyValue(line, out lineTranslated))
+                {
+                    builder.Append(lineTranslated);
+                    anyChanged = true;
+                }
+                else
+                {
+                    string replaced = ReplaceSafeFragments(line);
+                    if (!string.Equals(replaced, line, StringComparison.Ordinal))
+                    {
+                        anyChanged = true;
+                    }
+                    builder.Append(replaced);
+                }
+            }
+
+            result = anyChanged ? builder.ToString() : value;
+            return anyChanged;
+        }
+
+        private static bool TryTranslateKeyValue(string value, out string result)
+        {
+            int colon = value.IndexOf(':');
+            if (colon <= 0 || colon >= value.Length - 1 || colon > 48)
+            {
+                result = null;
+                return false;
+            }
+
+            // Do not split inside rich-text tags or URLs.
+            string prefix = value.Substring(0, colon);
+            if (prefix.IndexOf('<') >= 0 || prefix.IndexOf("http", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                result = null;
+                return false;
+            }
+
+            string rest = value.Substring(colon + 1);
+            string translatedPrefix;
+            string prefixWithColon = prefix + ":";
+            string prefixWithColonSpace = rest.Length > 0 && rest[0] == ' ' ? prefix + ": " : null;
+
+            bool matched = false;
+            string labelOut = null;
+            string remainder = rest;
+            if (prefixWithColonSpace != null && Translations.TryGetValue(prefixWithColonSpace, out translatedPrefix))
+            {
+                labelOut = translatedPrefix;
+                remainder = rest.Substring(1);
+                matched = true;
+            }
+            else if (Translations.TryGetValue(prefixWithColon, out translatedPrefix))
+            {
+                labelOut = translatedPrefix;
+                matched = true;
+            }
+            else if (Translations.TryGetValue(prefix.Trim(), out translatedPrefix))
+            {
+                int lead = 0;
+                while (lead < prefix.Length && char.IsWhiteSpace(prefix[lead])) lead++;
+                labelOut = prefix.Substring(0, lead) + translatedPrefix + "：";
+                remainder = rest.TrimStart(' ');
+                matched = true;
+            }
+
+            if (!matched)
+            {
+                result = null;
+                return false;
+            }
+
+            if (CountVisibleLatinLetters(remainder) > 0)
+            {
+                string translatedRest;
+                if (Translations.TryGetValue(remainder, out translatedRest)
+                    || TryTranslateTrimmed(remainder, out translatedRest))
+                {
+                    remainder = translatedRest;
+                }
+                else
+                {
+                    remainder = ReplaceSafeFragments(remainder);
+                }
+            }
+
+            result = labelOut + remainder;
+            return true;
+        }
+
+        private static bool TryMatchAnchor(string normValue, int originalLength, out string target)
+        {
+            if (AnchorIndex.Count == 0 || normValue.Length < 36)
+            {
+                target = null;
+                return false;
+            }
+
+            ulong windowKey = PackPrefix8(normValue, 0);
+            int lastStart = normValue.Length - 36;
+            for (int i = 0; i <= lastStart; i++)
+            {
+                if (i > 0)
+                {
+                    windowKey = (windowKey >> 8) | ((ulong)ToAsciiByte(normValue[i + 7]) << 56);
+                }
+
+                List<AnchorEntry> bucket;
+                if (!AnchorIndex.TryGetValue(windowKey, out bucket))
+                {
+                    continue;
+                }
+
+                for (int j = 0; j < bucket.Count; j++)
+                {
+                    AnchorEntry entry = bucket[j];
+                    if (entry.SourceLength * 2 < originalLength || entry.SourceLength > originalLength * 2)
+                    {
+                        continue;
+                    }
+                    if (i + entry.Anchor.Length <= normValue.Length
+                        && string.CompareOrdinal(normValue, i, entry.Anchor, 0, entry.Anchor.Length) == 0)
+                    {
+                        target = entry.Target;
+                        return true;
+                    }
+                }
+            }
+
+            target = null;
+            return false;
+        }
+
+        private static string ReplaceSafeFragments(string value)
+        {
+            if (_replacementKeys.Length == 0 || value.Length < 5)
+            {
+                return value;
+            }
+
+            string result = value;
+            for (int k = 0; k < _replacementKeys.Length; k++)
+            {
+                string source = _replacementKeys[k];
+                if (source.Length > result.Length)
+                {
+                    continue;
+                }
+
+                int searchFrom = 0;
+                int found = result.IndexOf(source, searchFrom, StringComparison.Ordinal);
+                if (found < 0)
+                {
+                    continue;
+                }
+
+                bool isTagWrapped = source[0] == '<' && source[source.Length - 1] == '>';
+                bool startsWithLetter = IsAsciiLetter(source[0]);
+                bool endsWithLetter = IsAsciiLetter(source[source.Length - 1]);
+                string replacement = Translations[source];
+
+                StringBuilder builder = null;
+                int copiedUpTo = 0;
+                while (found >= 0)
+                {
+                    bool boundaryOk = (!startsWithLetter || found == 0 || !IsAsciiLetter(result[found - 1]))
+                        && (!endsWithLetter || found + source.Length >= result.Length || !IsAsciiLetter(result[found + source.Length]));
+                    bool tagOk = isTagWrapped || !IsInsideRichTextTag(result, found);
+
+                    if (boundaryOk && tagOk)
+                    {
+                        if (builder == null)
+                        {
+                            builder = new StringBuilder(result.Length);
+                        }
+                        builder.Append(result, copiedUpTo, found - copiedUpTo);
+                        builder.Append(replacement);
+                        copiedUpTo = found + source.Length;
+                        searchFrom = copiedUpTo;
+                    }
+                    else
+                    {
+                        searchFrom = found + 1;
+                    }
+
+                    if (searchFrom >= result.Length)
+                    {
+                        break;
+                    }
+                    found = result.IndexOf(source, searchFrom, StringComparison.Ordinal);
+                }
+
+                if (builder != null)
+                {
+                    builder.Append(result, copiedUpTo, result.Length - copiedUpTo);
+                    result = builder.ToString();
+                    if (CountVisibleLatinLetters(result) < 5)
+                    {
+                        break;
+                    }
+                }
+            }
+
             return result;
+        }
+
+        private static bool IsInsideRichTextTag(string text, int index)
+        {
+            for (int i = index - 1; i >= 0; i--)
+            {
+                char c = text[i];
+                if (c == '>')
+                {
+                    return false;
+                }
+                if (c == '<')
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool IsAsciiLetter(char c)
+        {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+        }
+
+        private static int CountVisibleLatinLetters(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return 0;
+            }
+
+            int count = 0;
+            bool insideTag = false;
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                if (c == '<')
+                {
+                    insideTag = true;
+                    continue;
+                }
+                if (c == '>')
+                {
+                    insideTag = false;
+                    continue;
+                }
+                if (!insideTag && IsAsciiLetter(c))
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        private static string FormatForTextMesh(string logical, string display)
+        {
+            if (string.IsNullOrEmpty(display) || !ContainsHan(display))
+            {
+                return display ?? string.Empty;
+            }
+
+            if (string.Equals(logical, display, StringComparison.Ordinal))
+            {
+                return display;
+            }
+
+            return MatchLineBreaksForWorldText(logical, display);
+        }
+
+        private static string MatchLineBreaksForWorldText(string logical, string display)
+        {
+            int sourceLines = CountChar(logical, '\n') + 1;
+            int currentLines = CountChar(display, '\n') + 1;
+
+            // Only force-wrap TextMesh when the source was multi-line OR a single line is very long.
+            if (currentLines >= sourceLines && MaxVisibleLineLength(display) <= 44)
+            {
+                return display;
+            }
+
+            int targetLineLen = 44;
+            if (sourceLines > 1)
+            {
+                int visibleTotal = CountVisibleChars(display);
+                int estimated = Math.Max(16, Math.Min(44, (visibleTotal + sourceLines - 1) / sourceLines + 2));
+                targetLineLen = estimated;
+            }
+
+            return WrapLongChineseLines(display, targetLineLen);
+        }
+
+        private static string WrapLongChineseLines(string value, int lineLength)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            string normalized = value.Replace("\r", string.Empty);
+            string[] lines = normalized.Split('\n');
+            StringBuilder output = new StringBuilder(normalized.Length + 16);
+
+            for (int lineIndex = 0; lineIndex < lines.Length; lineIndex++)
+            {
+                if (lineIndex > 0)
+                {
+                    output.Append('\n');
+                }
+                string line = lines[lineIndex];
+                if (CountVisibleChars(line) <= lineLength)
+                {
+                    output.Append(line);
+                    continue;
+                }
+
+                WrapSingleLine(line, lineLength, output);
+            }
+
+            return output.ToString();
+        }
+
+        private static void WrapSingleLine(string line, int lineLength, StringBuilder builder)
+        {
+            int visible = 0;
+            bool insideTag = false;
+            int lastPunctuationBuilderIndex = -1;
+            int lastPunctuationVisible = 0;
+
+            for (int i = 0; i < line.Length; i++)
+            {
+                char c = line[i];
+                if (c == '<')
+                {
+                    insideTag = true;
+                    builder.Append(c);
+                    continue;
+                }
+                if (insideTag)
+                {
+                    builder.Append(c);
+                    if (c == '>')
+                    {
+                        insideTag = false;
+                    }
+                    continue;
+                }
+
+                builder.Append(c);
+                visible++;
+
+                if (TrailingPunctuation.IndexOf(c) >= 0)
+                {
+                    lastPunctuationBuilderIndex = builder.Length;
+                    lastPunctuationVisible = visible;
+                    if (visible >= lineLength - 6 && i + 1 < line.Length)
+                    {
+                        builder.Append('\n');
+                        visible = 0;
+                        lastPunctuationBuilderIndex = -1;
+                        continue;
+                    }
+                }
+
+                if (visible >= lineLength && i + 1 < line.Length)
+                {
+                    // Avoid breaking right before a closing punctuation mark.
+                    char next = line[i + 1];
+                    if (NoLineStartChars.IndexOf(next) >= 0 && visible < lineLength + 2)
+                    {
+                        continue;
+                    }
+
+                    if (lastPunctuationBuilderIndex > 0 && visible - lastPunctuationVisible <= 10)
+                    {
+                        builder.Insert(lastPunctuationBuilderIndex, '\n');
+                        visible -= lastPunctuationVisible;
+                        lastPunctuationBuilderIndex = -1;
+                    }
+                    else
+                    {
+                        builder.Append('\n');
+                        visible = 0;
+                        lastPunctuationBuilderIndex = -1;
+                    }
+                }
+            }
+        }
+
+        private static int CountChar(string value, char target)
+        {
+            int count = 0;
+            for (int i = 0; i < value.Length; i++)
+            {
+                if (value[i] == target) count++;
+            }
+            return count;
+        }
+
+        private static int CountVisibleChars(string value)
+        {
+            int count = 0;
+            bool insideTag = false;
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                if (c == '<') { insideTag = true; continue; }
+                if (c == '>') { insideTag = false; continue; }
+                if (!insideTag && c != '\r' && c != '\n') count++;
+            }
+            return count;
+        }
+
+        private static int MaxVisibleLineLength(string value)
+        {
+            int max = 0;
+            int current = 0;
+            bool insideTag = false;
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                if (c == '<') { insideTag = true; continue; }
+                if (c == '>') { insideTag = false; continue; }
+                if (c == '\n')
+                {
+                    if (current > max) max = current;
+                    current = 0;
+                }
+                else if (!insideTag && c != '\r')
+                {
+                    current++;
+                }
+            }
+            return current > max ? current : max;
         }
 
         private static void LogUntranslatedLongText(string logical, string display)
         {
-            if (string.IsNullOrEmpty(display) || display.Length < 80 || UntranslatedSamples.Count >= 120)
+            if (string.IsNullOrEmpty(display) || display.Length < 80 || UntranslatedSamples.Count >= MaxUntranslatedSamples)
             {
                 return;
             }
@@ -1047,8 +1735,9 @@ namespace MaoLegacyZh
             int latinLetters = 0;
             int latinWords = 0;
             int wordLength = 0;
-            foreach (char character in display)
+            for (int i = 0; i < display.Length; i++)
             {
+                char character = display[i];
                 if (character == '<')
                 {
                     insideTag = true;
@@ -1065,7 +1754,7 @@ namespace MaoLegacyZh
                 {
                     continue;
                 }
-                if ((character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z'))
+                if (IsAsciiLetter(character))
                 {
                     latinLetters++;
                     wordLength++;
@@ -1094,105 +1783,8 @@ namespace MaoLegacyZh
 
         private static string EscapeForLog(string value)
         {
-            string compact = (value ?? string.Empty).Replace("\r", "").Replace("\n", "\\n");
-            return compact.Length <= 1200 ? compact : compact.Substring(0, 1200) + "...";
-        }
-
-        private static void LogAssignment(
-            string component,
-            string objectName,
-            string logical,
-            string display,
-            string details)
-        {
-            if (AssignmentSamples.Count >= 120
-                || (logical ?? string.Empty).Length < 60
-                || string.Equals(logical, display, StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            string key = component + "|" + objectName + "|"
-                + (logical.Length <= 80 ? logical : logical.Substring(0, 80));
-            if (!AssignmentSamples.Add(key))
-            {
-                return;
-            }
-            Debug.LogWarning(string.Format(
-                "[MaoLegacyZH][assignment] component={0}, name={1}, {2}, logical={3} | display={4}",
-                component,
-                objectName,
-                details,
-                EscapeForLog(logical),
-                EscapeForLog(display)));
-        }
-
-        private static string MatchLineBreaks(string logical, string display)
-        {
-            int sourceLines = logical.Count(character => character == '\n') + 1;
-            int currentLines = display.Count(character => character == '\n') + 1;
-
-            List<int> safePositions = new List<int>();
-            List<int> punctuationPositions = new List<int>();
-            bool insideTag = false;
-            for (int index = 0; index < display.Length; index++)
-            {
-                char character = display[index];
-                if (character == '<')
-                {
-                    insideTag = true;
-                }
-                if (!insideTag && character != '\r' && character != '\n')
-                {
-                    safePositions.Add(index + 1);
-                    if ("，。；！？、：,.;!?".IndexOf(character) >= 0)
-                    {
-                        punctuationPositions.Add(index + 1);
-                    }
-                }
-                if (character == '>')
-                {
-                    insideTag = false;
-                }
-            }
-            int automaticLines = Math.Max(1, (safePositions.Count + 47) / 48);
-            int desiredLines = Math.Max(sourceLines, automaticLines);
-            if (desiredLines <= currentLines || display.Length < desiredLines * 4)
-            {
-                return display;
-            }
-            if (safePositions.Count < desiredLines)
-            {
-                return display;
-            }
-
-            HashSet<int> breaks = new HashSet<int>();
-            int neededBreaks = desiredLines - currentLines;
-            for (int line = 1; line <= neededBreaks; line++)
-            {
-                int visibleTarget = line * safePositions.Count / (neededBreaks + 1);
-                int ideal = safePositions[Math.Min(visibleTarget, safePositions.Count - 1)];
-                int selected = punctuationPositions
-                    .Where(position => position > 0 && !breaks.Contains(position))
-                    .OrderBy(position => Math.Abs(position - ideal))
-                    .FirstOrDefault(position => Math.Abs(position - ideal) <= 12);
-                if (selected == 0)
-                {
-                    selected = ideal;
-                }
-                breaks.Add(selected);
-            }
-
-            StringBuilder builder = new StringBuilder(display.Length + breaks.Count);
-            for (int index = 0; index < display.Length; index++)
-            {
-                builder.Append(display[index]);
-                if (breaks.Contains(index + 1))
-                {
-                    builder.Append('\n');
-                }
-            }
-            return builder.ToString();
+            string compact = (value ?? string.Empty).Replace("\r", string.Empty).Replace("\n", "\\n");
+            return compact.Length <= 600 ? compact : compact.Substring(0, 600) + "...";
         }
 
         private static string Display(string value)
@@ -1204,67 +1796,14 @@ namespace MaoLegacyZh
         public static string PrepareForLayout(string value, int requestedLineLength)
         {
             string display = Display(value);
-            int lineLength = Math.Max(12, Math.Min(46, requestedLineLength));
-            return ReflowHanForLayout(display, lineLength);
-        }
-
-        private static string ReflowHanForLayout(string value, int lineLength)
-        {
-            if (string.IsNullOrEmpty(value) || !ContainsHan(value))
+            if (string.IsNullOrEmpty(display) || !ContainsHan(display))
             {
-                return value ?? string.Empty;
+                return display ?? string.Empty;
             }
 
-            string normalized = value.Replace("\r", string.Empty);
-            int visibleTotal = normalized.Count(character => character != '\n');
-            if (visibleTotal <= lineLength)
-            {
-                return normalized;
-            }
-
-            StringBuilder builder = new StringBuilder(normalized.Length + normalized.Length / lineLength);
-            int visible = 0;
-            bool insideTag = false;
-            for (int index = 0; index < normalized.Length; index++)
-            {
-                char character = normalized[index];
-                if (character == '<')
-                {
-                    insideTag = true;
-                    builder.Append(character);
-                    continue;
-                }
-                if (insideTag)
-                {
-                    builder.Append(character);
-                    if (character == '>')
-                    {
-                        insideTag = false;
-                    }
-                    continue;
-                }
-                if (character == '\n')
-                {
-                    if (index + 1 < normalized.Length && normalized[index + 1] == '\n')
-                    {
-                        builder.Append("\n\n");
-                        visible = 0;
-                        index++;
-                    }
-                    continue;
-                }
-
-                builder.Append(character);
-                visible++;
-                bool naturalBreak = "，。；！？、：,.;!?".IndexOf(character) >= 0
-                    && visible >= lineLength - 8;
-                if (visible >= lineLength || naturalBreak)
-                {
-                    builder.Append('\n');
-                    visible = 0;
-                }
-            }
-            return builder.ToString().TrimEnd('\n');
+            // Convert requested English character width to a comfortable Chinese CJK column width.
+            int chineseCols = Math.Max(14, Math.Min(42, (int)(requestedLineLength * 0.62f)));
+            return WrapLongChineseLines(display, chineseCols);
         }
 
         private static GUIContent DisplayContent(GUIContent content)
@@ -1335,13 +1874,15 @@ namespace MaoLegacyZh
                 return style;
             }
 
-            Font font = GetChineseFont();
+            // Use a 14pt dynamic font for IMGUI so styles without an explicit fontSize
+            // match Unity's default IMGUI scale instead of expanding to 24pt.
+            Font font = GetChineseGuiFont();
             if (font == null)
             {
                 return style;
             }
 
-            bool compact = value.IndexOf('\n') < 0 && value.Length <= 24;
+            bool compact = value.IndexOf('\n') < 0 && value.Length <= 20;
             if (!compact && style.font == font)
             {
                 return style;
@@ -1369,6 +1910,11 @@ namespace MaoLegacyZh
             object[] args)
         {
             Initialize();
+            if (string.IsNullOrEmpty(format) || string.IsNullOrEmpty(logical))
+            {
+                return;
+            }
+
             string translatedFormat = Translate(format);
             if (string.Equals(format, translatedFormat, StringComparison.Ordinal))
             {
@@ -1377,9 +1923,32 @@ namespace MaoLegacyZh
 
             try
             {
+                object[] displayArgs = args;
+                if (args != null && args.Length > 0)
+                {
+                    bool anyArgTranslated = false;
+                    for (int i = 0; i < args.Length; i++)
+                    {
+                        string strArg = args[i] as string;
+                        if (strArg != null && strArg.Length > 0 && CountVisibleLatinLetters(strArg) > 0)
+                        {
+                            string tArg = Translate(strArg);
+                            if (!string.Equals(strArg, tArg, StringComparison.Ordinal))
+                            {
+                                if (!anyArgTranslated)
+                                {
+                                    displayArgs = (object[])args.Clone();
+                                    anyArgTranslated = true;
+                                }
+                                displayArgs[i] = tArg;
+                            }
+                        }
+                    }
+                }
+
                 string display = provider == null
-                    ? string.Format(translatedFormat, args)
-                    : string.Format(provider, translatedFormat, args);
+                    ? string.Format(translatedFormat, displayArgs)
+                    : string.Format(provider, translatedFormat, displayArgs);
                 if (string.Equals(logical, display, StringComparison.Ordinal))
                 {
                     return;
@@ -1387,11 +1956,15 @@ namespace MaoLegacyZh
 
                 lock (DynamicTranslations)
                 {
-                    if (DynamicTranslations.Count >= 8192)
+                    if (DynamicTranslations.Count >= MaxDynamicTranslations)
                     {
                         DynamicTranslations.Clear();
                     }
                     DynamicTranslations[logical] = display;
+                }
+                lock (TranslationCache)
+                {
+                    TranslationCache.Remove(logical);
                 }
             }
             catch (FormatException exception)
@@ -1435,23 +2008,27 @@ namespace MaoLegacyZh
             }
 
             RectTransform rect = uiText.rectTransform;
+            if (rect == null)
+            {
+                return;
+            }
+
+            float width = rect.rect.width;
+            float height = rect.rect.height;
+
             if (value.IndexOf('\n') < 0
-                && value.Length >= 36
-                && rect != null
-                && rect.rect.width > 0f
-                && (rect.rect.width >= 500f
-                    || rect.rect.height > uiText.fontSize * 2.2f))
+                && value.Length >= 24
+                && width > 0f
+                && (width >= 320f || (uiText.fontSize > 0 && height > uiText.fontSize * 2.1f)))
             {
                 uiText.horizontalOverflow = HorizontalWrapMode.Wrap;
                 uiText.verticalOverflow = VerticalWrapMode.Overflow;
                 uiText.resizeTextForBestFit = false;
             }
-
-            if (value.IndexOf('\n') < 0
+            else if (value.IndexOf('\n') < 0
                 && uiText.fontSize > 0
-                && rect != null
-                && rect.rect.height > 0f
-                && rect.rect.height <= uiText.fontSize * 1.8f)
+                && height > 0f
+                && height <= uiText.fontSize * 1.85f)
             {
                 uiText.resizeTextForBestFit = true;
                 uiText.resizeTextMinSize = Math.Max(8, uiText.fontSize / 2);
@@ -1462,12 +2039,36 @@ namespace MaoLegacyZh
 
         private static void EnsureFont(TMP_Text tmpText, string value)
         {
+            int id = tmpText.GetInstanceID();
+
+            // Critical fix: when a TMP_Text is cleared or switched to non-Chinese text
+            // (e.g. numbers or empty string), hide any previously created mirror and
+            // restore the original TMP_Text so old Chinese text never ghosts on screen.
             if (!ContainsHan(value))
+            {
+                Text existingUiMirror;
+                if (TmpUiMirrors.TryGetValue(id, out existingUiMirror) && existingUiMirror != null)
+                {
+                    existingUiMirror.text = string.Empty;
+                    existingUiMirror.enabled = false;
+                    tmpText.enabled = true;
+                }
+
+                TextMesh existingWorldMirror;
+                if (TmpWorldMirrors.TryGetValue(id, out existingWorldMirror) && existingWorldMirror != null)
+                {
+                    existingWorldMirror.text = string.Empty;
+                    tmpText.enabled = true;
+                }
+                return;
+            }
+
+            Font font = GetChineseFont();
+            if (font == null)
             {
                 return;
             }
 
-            int id = tmpText.GetInstanceID();
             TextMeshProUGUI tmpUi = tmpText as TextMeshProUGUI;
             if (tmpUi != null)
             {
@@ -1484,19 +2085,24 @@ namespace MaoLegacyZh
                     rect.pivot = tmpUi.rectTransform.pivot;
                     mirror = child.AddComponent<Text>();
                     mirror.raycastTarget = false;
-                    mirror.supportRichText = tmpUi.richText;
-                    mirror.horizontalOverflow = HorizontalWrapMode.Overflow;
-                    mirror.verticalOverflow = VerticalWrapMode.Overflow;
                     TmpUiMirrors[id] = mirror;
-                    tmpUi.enabled = false;
-                    Debug.Log("[MaoLegacyZH] created legacy UI mirror for TMP text");
                 }
 
-                mirror.font = GetChineseFont();
+                tmpUi.enabled = false;
+                mirror.enabled = true;
+                mirror.font = font;
                 mirror.text = value;
+                mirror.supportRichText = tmpUi.richText;
                 mirror.fontSize = Math.Max(1, Mathf.RoundToInt(tmpUi.fontSize));
                 mirror.color = tmpUi.color;
                 mirror.alignment = ConvertAlignment(tmpUi.alignment);
+
+                RectTransform mirrorRect = tmpUi.rectTransform;
+                bool shouldWrap = mirrorRect != null
+                    && mirrorRect.rect.width > 40f
+                    && (value.Length >= 16 || value.IndexOf('\n') >= 0);
+                mirror.horizontalOverflow = shouldWrap ? HorizontalWrapMode.Wrap : HorizontalWrapMode.Overflow;
+                mirror.verticalOverflow = VerticalWrapMode.Overflow;
                 mirror.resizeTextForBestFit = tmpUi.enableAutoSizing;
                 if (mirror.resizeTextForBestFit)
                 {
@@ -1513,15 +2119,10 @@ namespace MaoLegacyZh
                 child.transform.SetParent(tmpText.transform, false);
                 worldMirror = child.AddComponent<TextMesh>();
                 TmpWorldMirrors[id] = worldMirror;
-                tmpText.enabled = false;
-                Debug.Log(string.Format(
-                    "[MaoLegacyZH] created legacy world mirror: name={0}, size={1}, scale={2}, alignment={3}",
-                    tmpText.name,
-                    tmpText.fontSize,
-                    tmpText.transform.lossyScale,
-                    tmpText.alignment));
             }
-            worldMirror.font = GetChineseFont();
+
+            tmpText.enabled = false;
+            worldMirror.font = font;
             worldMirror.text = value;
             worldMirror.fontSize = 48;
             worldMirror.characterSize = Math.Max(0.01f, tmpText.fontSize / 48f);
@@ -1587,8 +2188,64 @@ namespace MaoLegacyZh
                 return null;
             }
             _chineseTmpFont.name = "MaoLegacyZH-TMP-" + sourceFont.name;
-            Debug.Log("[MaoLegacyZH] TextMeshPro Chinese font ready");
             return _chineseTmpFont;
+        }
+
+        private static string SelectChineseFontName()
+        {
+            if (_selectedFontName != null)
+            {
+                return _selectedFontName;
+            }
+
+            string[] preferred =
+            {
+                "Microsoft YaHei UI",
+                "Microsoft YaHei",
+                "SimHei",
+                "SimSun",
+                "DengXian",
+                "PingFang SC",
+                "Hiragino Sans GB",
+                "Heiti SC",
+                "STHeiti",
+                "Noto Sans CJK SC",
+                "Noto Sans SC",
+                "Source Han Sans SC",
+                "WenQuanYi Micro Hei",
+                "WenQuanYi Zen Hei",
+                "Droid Sans Fallback",
+                "Arial Unicode MS",
+            };
+            string[] installed = Font.GetOSInstalledFontNames();
+            if (installed == null || installed.Length == 0)
+            {
+                Debug.LogError("[MaoLegacyZH] no operating-system font is available");
+                return null;
+            }
+
+            string selected = preferred.FirstOrDefault(
+                candidate => installed.Any(name => string.Equals(name, candidate, StringComparison.OrdinalIgnoreCase)));
+            if (selected == null)
+            {
+                selected = installed.FirstOrDefault(
+                    name => name.IndexOf("CJK", StringComparison.OrdinalIgnoreCase) >= 0
+                        || name.IndexOf("SC", StringComparison.OrdinalIgnoreCase) >= 0
+                        || name.IndexOf("YaHei", StringComparison.OrdinalIgnoreCase) >= 0
+                        || name.IndexOf("Hei", StringComparison.OrdinalIgnoreCase) >= 0
+                        || name.IndexOf("Song", StringComparison.OrdinalIgnoreCase) >= 0);
+            }
+            if (selected == null)
+            {
+                selected = installed.FirstOrDefault();
+            }
+
+            _selectedFontName = selected;
+            if (selected != null)
+            {
+                Debug.Log("[MaoLegacyZH] using font: " + selected);
+            }
+            return _selectedFontName;
         }
 
         private static Font GetChineseFont()
@@ -1598,31 +2255,33 @@ namespace MaoLegacyZh
                 return _chineseFont;
             }
 
-            string[] preferred =
-            {
-                "Microsoft YaHei UI",
-                "Microsoft YaHei",
-                "SimHei",
-                "SimSun",
-                "Arial Unicode MS",
-            };
-            string[] installed = Font.GetOSInstalledFontNames();
-            string selected = preferred.FirstOrDefault(
-                candidate => installed.Any(name => string.Equals(name, candidate, StringComparison.OrdinalIgnoreCase)));
+            string selected = SelectChineseFontName();
             if (selected == null)
             {
-                selected = installed.FirstOrDefault();
-            }
-            if (selected == null)
-            {
-                Debug.LogError("[MaoLegacyZH] no operating-system font is available");
                 return null;
             }
 
             _chineseFont = Font.CreateDynamicFontFromOSFont(selected, 24);
             _chineseFont.name = "MaoLegacyZH-" + selected;
-            Debug.Log("[MaoLegacyZH] using font: " + selected);
             return _chineseFont;
+        }
+
+        private static Font GetChineseGuiFont()
+        {
+            if (_chineseGuiFont != null)
+            {
+                return _chineseGuiFont;
+            }
+
+            string selected = SelectChineseFontName();
+            if (selected == null)
+            {
+                return GetChineseFont();
+            }
+
+            _chineseGuiFont = Font.CreateDynamicFontFromOSFont(selected, 14);
+            _chineseGuiFont.name = "MaoLegacyZH-GUI-" + selected;
+            return _chineseGuiFont;
         }
 
         private static void LoadStringMap(string path)
@@ -1650,6 +2309,17 @@ namespace MaoLegacyZh
                 if (!string.IsNullOrEmpty(source) && !string.IsNullOrEmpty(target))
                 {
                     Translations[source] = target;
+                    IndexedTargets.Add(target);
+                    IndexedSourceLengths.Add(source.Length);
+
+                    if (source.Length >= 20 && CountVisibleLatinLetters(source) >= 10)
+                    {
+                        string norm = NormalizeForAnchor(source);
+                        if (norm.Length >= 20 && !NormalizedTranslations.ContainsKey(norm))
+                        {
+                            NormalizedTranslations[norm] = target;
+                        }
+                    }
                 }
             }
         }
@@ -1697,13 +2367,52 @@ namespace MaoLegacyZh
                 }
 
                 string anchor = Decode(fields[0]);
-                string source = Decode(fields[1]);
-                if (anchor.Length >= 32 && Translations.ContainsKey(source))
+                if (anchor.Length < 32)
                 {
-                    AnchorEntries.Add(new AnchorEntry { Anchor = anchor, Source = source });
+                    continue;
+                }
+
+                string target = null;
+                int sourceLength = 0;
+                int stringIndex;
+                if (int.TryParse(fields[1], out stringIndex))
+                {
+                    // Compact v2 format: base64(normalized-anchor)\t<index-into-strings.map>
+                    if (stringIndex >= 0 && stringIndex < IndexedTargets.Count)
+                    {
+                        target = IndexedTargets[stringIndex];
+                        sourceLength = IndexedSourceLengths[stringIndex];
+                    }
+                }
+                else
+                {
+                    // Backwards-compatible v1 format: base64(anchor)\tbase64(full-source)
+                    string source = Decode(fields[1]);
+                    if (Translations.TryGetValue(source, out target))
+                    {
+                        anchor = NormalizeForAnchor(anchor);
+                        sourceLength = source.Length;
+                    }
+                }
+
+                if (target != null && anchor.Length >= 32)
+                {
+                    ulong key = PackPrefix8(anchor, 0);
+                    List<AnchorEntry> bucket;
+                    if (!AnchorIndex.TryGetValue(key, out bucket))
+                    {
+                        bucket = new List<AnchorEntry>(2);
+                        AnchorIndex[key] = bucket;
+                    }
+                    bucket.Add(new AnchorEntry
+                    {
+                        Anchor = anchor,
+                        Target = target,
+                        SourceLength = sourceLength,
+                    });
+                    _anchorCount++;
                 }
             }
-            AnchorEntries.Sort((left, right) => right.Source.Length.CompareTo(left.Source.Length));
         }
 
         private static void LoadTextAssetMap(string path)
@@ -1728,43 +2437,84 @@ namespace MaoLegacyZh
             }
         }
 
+        private static string NormalizeForAnchor(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return string.Empty;
+            }
+
+            StringBuilder builder = new StringBuilder(text.Length);
+            bool insideTag = false;
+            bool lastWasSpace = true;
+
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c == '<')
+                {
+                    insideTag = true;
+                    continue;
+                }
+                if (c == '>')
+                {
+                    insideTag = false;
+                    continue;
+                }
+                if (insideTag || c == '\r')
+                {
+                    continue;
+                }
+
+                if (c == '\n' || c == '|' || char.IsWhiteSpace(c))
+                {
+                    if (!lastWasSpace)
+                    {
+                        builder.Append(' ');
+                        lastWasSpace = true;
+                    }
+                    continue;
+                }
+
+                if (c >= 32 && c < 127)
+                {
+                    builder.Append(c);
+                    lastWasSpace = false;
+                }
+                else if (!lastWasSpace)
+                {
+                    builder.Append(' ');
+                    lastWasSpace = true;
+                }
+            }
+
+            if (builder.Length > 0 && builder[builder.Length - 1] == ' ')
+            {
+                builder.Length--;
+            }
+            return builder.ToString();
+        }
+
+        private static byte ToAsciiByte(char c)
+        {
+            return c < 128 ? (byte)c : (byte)0xFF;
+        }
+
+        private static ulong PackPrefix8(string text, int start)
+        {
+            return ((ulong)ToAsciiByte(text[start]))
+                | ((ulong)ToAsciiByte(text[start + 1]) << 8)
+                | ((ulong)ToAsciiByte(text[start + 2]) << 16)
+                | ((ulong)ToAsciiByte(text[start + 3]) << 24)
+                | ((ulong)ToAsciiByte(text[start + 4]) << 32)
+                | ((ulong)ToAsciiByte(text[start + 5]) << 40)
+                | ((ulong)ToAsciiByte(text[start + 6]) << 48)
+                | ((ulong)ToAsciiByte(text[start + 7]) << 56);
+        }
+
         private static string Decode(string value)
         {
             return Encoding.UTF8.GetString(Convert.FromBase64String(value));
-        }
-
-        private static bool ContainsCyrillic(string value)
-        {
-            if (string.IsNullOrEmpty(value))
-            {
-                return false;
-            }
-            foreach (char character in value)
-            {
-                if ((character >= '\u0400' && character <= '\u04ff')
-                    || (character >= '\u0500' && character <= '\u052f'))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private static bool ContainsLatin(string value)
-        {
-            if (string.IsNullOrEmpty(value))
-            {
-                return false;
-            }
-            foreach (char character in value)
-            {
-                if ((character >= 'A' && character <= 'Z')
-                    || (character >= 'a' && character <= 'z'))
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         private static bool ContainsHan(string value)
@@ -1773,8 +2523,9 @@ namespace MaoLegacyZh
             {
                 return false;
             }
-            foreach (char character in value)
+            for (int i = 0; i < value.Length; i++)
             {
+                char character = value[i];
                 if (character >= '\u3400' && character <= '\u9fff')
                 {
                     return true;
@@ -1790,12 +2541,12 @@ namespace MaoLegacyZh
 
         private void Awake()
         {
-            ZhRuntime.RefreshAll();
+            ZhRuntime.RefreshAll(true);
         }
 
         private void Start()
         {
-            ZhRuntime.RefreshAll();
+            ZhRuntime.RefreshAll(false);
         }
 
         private void Update()
@@ -1804,13 +2555,13 @@ namespace MaoLegacyZh
             {
                 return;
             }
-            _nextRefresh = Time.unscaledTime + 0.25f;
-            ZhRuntime.RefreshAll();
+            _nextRefresh = Time.unscaledTime + 0.5f;
+            ZhRuntime.RefreshAll(false);
         }
 
         private void OnLevelWasLoaded(int level)
         {
-            ZhRuntime.RefreshAll();
+            ZhRuntime.RefreshAll(true);
         }
     }
 }

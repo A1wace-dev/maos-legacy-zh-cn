@@ -5,10 +5,12 @@
     <Nullable>disable</Nullable>
     <AssemblyName>MaoLegacyZh.Runtime</AssemblyName>
     <RootNamespace>MaoLegacyZh</RootNamespace>
-    <GameManagedDir>$(MSBuildThisFileDirectory)..\..\Mao's Legacy ZH Clean\China_Data\Managed</GameManagedDir>
+    <GameManagedDir Condition="'$(GameManagedDir)' == ''">$(MSBuildThisFileDirectory)..\..\Mao's Legacy ZH Clean\China_Data\Managed</GameManagedDir>
+    <HasGameManagedDir>false</HasGameManagedDir>
+    <HasGameManagedDir Condition="Exists('$(GameManagedDir)\UnityEngine.CoreModule.dll')">true</HasGameManagedDir>
   </PropertyGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(HasGameManagedDir)' == 'true'">
     <Reference Include="UnityEngine.CoreModule">
       <HintPath>$(GameManagedDir)\UnityEngine.CoreModule.dll</HintPath>
       <Private>false</Private>
@@ -33,5 +35,26 @@
       <HintPath>$(GameManagedDir)\Unity.TextMeshPro.dll</HintPath>
       <Private>false</Private>
     </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(HasGameManagedDir)' != 'true'">
+    <ProjectReference Include="..\UnityStubs\UnityEngine.CoreModule\UnityEngine.CoreModule.csproj">
+      <Private>false</Private>
+    </ProjectReference>
+    <ProjectReference Include="..\UnityStubs\UnityEngine.TextRenderingModule\UnityEngine.TextRenderingModule.csproj">
+      <Private>false</Private>
+    </ProjectReference>
+    <ProjectReference Include="..\UnityStubs\UnityEngine.UI\UnityEngine.UI.csproj">
+      <Private>false</Private>
+    </ProjectReference>
+    <ProjectReference Include="..\UnityStubs\UnityEngine.IMGUIModule\UnityEngine.IMGUIModule.csproj">
+      <Private>false</Private>
+    </ProjectReference>
+    <ProjectReference Include="..\UnityStubs\UnityEngine.TextCoreModule\UnityEngine.TextCoreModule.csproj">
+      <Private>false</Private>
+    </ProjectReference>
+    <ProjectReference Include="..\UnityStubs\Unity.TextMeshPro\Unity.TextMeshPro.csproj">
+      <Private>false</Private>
+    </ProjectReference>
   </ItemGroup>
 </Project>
