@@ -1,0 +1,69 @@
+name: Build and Upload Draft Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.8.5-zh-CN-v2)"
+        required: true
+        default: "v1.8.5-zh-CN-v2"
+      version:
+        description: "Patch version suffix (e.g. 1.8.5-zh-CN-v2)"
+        required: true
+        default: "1.8.5-zh-CN-v2"
+      release_id:
+        description: "Optional existing draft release ID to upload asset to"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build, audit, and package release ZIP
+        run: python3 tools/build_release_patch.py --version "${{ inputs.version }}"
+
+      - name: Upload ZIP artifact to workflow run
+        uses: actions/upload-artifact@v4
+        with:
+          name: MaoLegacyZH-${{ inputs.version }}
+          path: dist/MaoLegacyZH-${{ inputs.version }}.zip
+
+      - name: Attach ZIP to Draft Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ inputs.version }}
+          RELEASE_ID: ${{ inputs.release_id }}
+        run: |
+          ZIP_PATH="dist/MaoLegacyZH-${VERSION}.zip"
+          if [ -n "$RELEASE_ID" ]; then
+            UPLOAD_URL="https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=MaoLegacyZH-${VERSION}.zip"
+            curl --fail-with-body -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: application/zip" \
+              --data-binary "@${ZIP_PATH}" \
+              "$UPLOAD_URL"
+          else
+            gh release create "$TAG" "$ZIP_PATH" \
+              --draft --prerelease \
+              --title "Mao's Legacy ${VERSION} 简体中文补丁（草稿测试版）" \
+              --notes "由 GitHub Actions 自动构建并校验的草稿测试包。"
+          fi
