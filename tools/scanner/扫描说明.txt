@@ -1,0 +1,14 @@
+Mao's Legacy 简体中文补丁 - 本地漏译扫描工具
+
+用途
+在你的本地 Windows 电脑上纯离线扫描 Steam 原版游戏（不上传任何游戏文件、DLL 或资源文件），
+检出尚未被当前汉化词库覆盖的英文文本，并生成脱敏后的：
+  - MaoLegacyZH_ScanReport\untranslated_report.json（适合直接发回补译）
+  - MaoLegacyZH_ScanReport\untranslated_report.txt（中文可读摘要）
+
+使用方法
+1. 解压本压缩包到任意文件夹（或直接解压到游戏根目录）。
+2. 双击“检测漏译.cmd”。
+   - 工具会自动查找 Steam 中的 Mao's Legacy 目录（如未自动找到，拖入游戏目录回车即可）。
+   - 如果游戏已安装 v2 汉化，会自动使用游戏目录下的 MaoLegacyZH 词库，并读取 .original 原版程序集。
+3. 扫描只需 2~5 秒。完成后把 MaoLegacyZH_ScanReport\untranslated_report.json 发给开发者即可补齐漏译。

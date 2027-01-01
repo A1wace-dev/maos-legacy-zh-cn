@@ -1,0 +1,68 @@
+name: Build Portable Scanner ZIP
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Draft release tag for the portable scanner (e.g. tools-scanner-v1)"
+        required: true
+        default: "tools-scanner-v1"
+      version:
+        description: "Scanner version label"
+        required: true
+        default: "scanner-v1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-scanner:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and verify MaoLegacyZH-Scanner.zip
+        run: python3 tools/build_scanner_package.py --version "${{ inputs.version }}"
+
+      - name: Upload scanner ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MaoLegacyZH-Scanner
+          path: dist/MaoLegacyZH-Scanner.zip
+
+      - name: Publish or update Draft Release with scanner ZIP
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          ZIP_PATH="dist/MaoLegacyZH-Scanner.zip"
+          EXISTING_ID=$(gh api "repos/${GITHUB_REPOSITORY}/releases" --jq ".[] | select(.draft == true and .tag_name == \"${TAG}\") | .id" | head -n 1 || true)
+          if [ -n "$EXISTING_ID" ]; then
+            OLD_ASSETS=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${EXISTING_ID}/assets" --jq '.[] | select(.name == "MaoLegacyZH-Scanner.zip") | .id' || true)
+            for AID in $OLD_ASSETS; do
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${AID}"
+            done
+            curl --fail-with-body -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: application/zip" \
+              --data-binary "@${ZIP_PATH}" \
+              "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${EXISTING_ID}/assets?name=MaoLegacyZH-Scanner.zip"
+          else
+            gh release create "$TAG" "$ZIP_PATH" \
+              --draft --prerelease \
+              --title "Mao's Legacy 本地漏译扫描工具 (${VERSION} · 仅维护用草稿)" \
+              --notes "纯离线本地漏译扫描工具（解压后双击 检测漏译.cmd 即可在本地生成脱敏的 untranslated_report.json 与 untranslated_report.txt，不上传任何游戏文件）。"
+          fi
