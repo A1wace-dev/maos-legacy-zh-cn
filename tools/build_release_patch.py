@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_VERSION = "1.8.5-zh-CN-v2"
+DEFAULT_VERSION = "1.8.5-zh-CN-v3"
 DIST = ROOT / "dist"
 BUILD_PATCHER_DIR = ROOT / "runtime_patch" / "build" / "patcher"
 BUILD_RUNTIME_DIR = ROOT / "runtime_patch" / "build" / "runtime"

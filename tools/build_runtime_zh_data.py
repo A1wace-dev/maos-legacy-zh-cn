@@ -43,6 +43,7 @@ RUNTIME_UI_FRAGMENT_OVERRIDES = {
     "Maximum investment:\n": "最大投资：\n",
     "from the budget": "来自预算",
     "from budget": "来自预算",
+    "Parties (": "政党 (",
 }
 
 # Internal identifiers, parser tokens, asset paths, or debug log strings that
@@ -262,7 +263,7 @@ def build(game_dir: Path | None = None, out_dir: Path | None = None) -> dict:
     for source, target in RUNTIME_UI_OVERRIDES.items():
         add_display(source, target, allow_override=True)
     for source, target in RUNTIME_UI_FRAGMENT_OVERRIDES.items():
-        if add_display(source, target, allow_override=True) and is_safe_display_fragment(source):
+        if add_display(source, target, allow_override=True) and len(source) >= 5:
             fragment_sources.add(source)
 
     # 2. Scene global UI translations.
@@ -394,7 +395,8 @@ def build(game_dir: Path | None = None, out_dir: Path | None = None) -> dict:
     safe_fragments = sorted(
         source
         for source in (fragment_sources | managed_fragment_sources)
-        if source in display_map and is_safe_display_fragment(source)
+        if source in display_map
+        and (source in RUNTIME_UI_FRAGMENT_OVERRIDES or is_safe_display_fragment(source))
     )
     with (output_dir / "fragments.map").open("w", encoding="utf-8", newline="\n") as handle:
         handle.write("# base64(source); safe phrases allowed for in-string replacement\n")
