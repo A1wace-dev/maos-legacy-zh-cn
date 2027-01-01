@@ -56,17 +56,23 @@ behavior, and privacy scan before upload.
 ## Layout
 
 - `runtime_patch/`: runtime display hook (`MaoLegacyZh.Runtime`), IL installer
-  patcher (`MaoLegacyZh.Patcher`), string exporter, and compile-time Unity ABI
-  stubs (`UnityStubs/`).
+  patcher (`MaoLegacyZh.Patcher`), offline untranslated-text scanner
+  (`MaoLegacyZh.Scanner`), string exporter, and compile-time Unity ABI stubs
+  (`UnityStubs/`).
 - `translation/`: English sources and Chinese targets.
-- `tools/`: extraction, build, audit, and release scripts.
+- `tools/`: extraction, build, audit, release, and scanner packaging scripts
+  (`tools/scanner/`, `tools/build_scanner_package.py`).
 - `release/`: end-user installer, uninstaller, and instructions.
 - `.github/workflows/build-release.yml`: cloud build & Draft Release upload.
+- `.github/workflows/build-scanner.yml`: cloud build for portable Windows
+  scanner (`MaoLegacyZH-Scanner.zip`).
 - `dist/` and local game copies: generated or private test inputs; never commit.
 
 ## Current State
 
-`v1.8.5-zh-CN-v2` is the current public Latest release (verified on Steam 1.8.5
-Windows). Future work should triage reproducible Issues, update English-source
-translations, rebuild via `tools/build_release_patch.py` or GitHub Actions, and
-repeat install/play/uninstall verification.
+`v1.8.5-zh-CN-v3` is the current public Latest release (verified on Steam 1.8.5
+Windows, incorporating 43 additional player-visible translations identified via
+full local `MaoLegacyZh.Scanner` audit). Future work should triage reproducible
+Issues or scanner reports, update English-source translations, rebuild via
+`tools/build_release_patch.py` or GitHub Actions, and repeat install/play/uninstall
+verification.
