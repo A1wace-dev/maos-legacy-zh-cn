@@ -2,17 +2,18 @@
 
 ## Purpose
 
-This repository builds the Simplified Chinese beta patch for Mao's Legacy
-Steam 1.8.5. The live patch replaces the English language slot and must not
-ship game binaries or Unity asset files.
+This repository builds the Simplified Chinese patch for Mao's Legacy Steam
+1.8.5 (with general IL compatibility for minor updates). The live patch
+replaces the English language slot and must not ship game binaries or Unity
+asset files.
 
 ## Active Workflow
 
 - Treat `translation/textassets/*_en*.txt`,
   `translation/textassets_zh/*_en*.txt`,
-  `translation/managed/managed_strings_en.tsv`, and
-  `translation/managed/managed_strings_en_zh.tsv` as the translation sources
-  of truth.
+  `translation/managed/managed_strings_en.tsv`,
+  `translation/managed/managed_strings_en_zh.tsv`, and
+  `translation/scene_global_zh.json` as the translation sources of truth.
 - Do not restore the retired Russian-slot localization path. Russian TextAssets,
   old Russian managed catalogs, and early asset-patching experiments are local
   legacy material, not release inputs.
@@ -22,28 +23,50 @@ ship game binaries or Unity asset files.
 
 ## Build And Verify
 
-```powershell
-dotnet build runtime_patch\MaoLegacyZh.Patcher\MaoLegacyZh.Patcher.csproj -c Release
-dotnet build runtime_patch\MaoLegacyZh.Runtime\MaoLegacyZh.Runtime.csproj -c Release -p:GameManagedDir="<game-root>\China_Data\Managed"
-python tools\build_runtime_zh_data.py "<game-root>"
-python tools\audit_managed_translations.py --english
-python tools\audit_visible_english.py
-python tools\build_release_patch.py
+One-command build, audit, whitelist check, privacy scan, and ZIP packaging
+(uses ABI-matched `runtime_patch/UnityStubs/` when no local game directory is
+supplied):
+
+```bash
+python tools/build_release_patch.py
 ```
 
-The release builder uses a strict whitelist. Verify the generated ZIP manifest,
-file count, SHA-256, install/uninstall behavior, and privacy scan before upload.
+Or with a local game directory:
+
+```powershell
+python tools\build_release_patch.py --game-dir "<game-root>"
+```
+
+Individual steps:
+
+```powershell
+dotnet build runtime_patch\MaoLegacyZh.Patcher\MaoLegacyZh.Patcher.csproj -c Release -o runtime_patch\build\patcher
+dotnet build runtime_patch\MaoLegacyZh.Runtime\MaoLegacyZh.Runtime.csproj -c Release -o runtime_patch\build\runtime
+python tools\build_runtime_zh_data.py --out-dir dist\data\MaoLegacyZH
+python tools\audit_managed_translations.py --english
+python tools\audit_visible_english.py
+```
+
+The release builder uses a strict whitelist (`MaoLegacyZh.Patcher.exe`,
+`Mono.Cecil.dll`, `Mono.Cecil.Rocks.dll`, `MaoLegacyZh.Runtime.dll`,
+UTF-8 BOM + CRLF `.ps1` scripts, CRLF `.cmd` launchers, and `MaoLegacyZH/`).
+Verify the generated ZIP manifest, file count, SHA-256, install/uninstall
+behavior, and privacy scan before upload.
 
 ## Layout
 
-- `runtime_patch/`: runtime display hook and installer patcher.
+- `runtime_patch/`: runtime display hook (`MaoLegacyZh.Runtime`), IL installer
+  patcher (`MaoLegacyZh.Patcher`), string exporter, and compile-time Unity ABI
+  stubs (`UnityStubs/`).
 - `translation/`: English sources and Chinese targets.
 - `tools/`: extraction, build, audit, and release scripts.
 - `release/`: end-user installer, uninstaller, and instructions.
+- `.github/workflows/build-release.yml`: cloud build & Draft Release upload.
 - `dist/` and local game copies: generated or private test inputs; never commit.
 
 ## Current State
 
-`v1.8.5-zh-CN-preview` is a public prerelease and remains explicitly beta.
-Future work should triage reproducible Issues, translate from English, rebuild
-the complete package, and repeat the install/play/uninstall verification.
+`v1.8.5-zh-CN-v2` is the current public Latest release (verified on Steam 1.8.5
+Windows). Future work should triage reproducible Issues, update English-source
+translations, rebuild via `tools/build_release_patch.py` or GitHub Actions, and
+repeat install/play/uninstall verification.

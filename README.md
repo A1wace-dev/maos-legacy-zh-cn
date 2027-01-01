@@ -1,42 +1,71 @@
 # Mao's Legacy 简体中文补丁
 
-这是面向 **Mao's Legacy Steam 最新版 1.8.5**（并兼容同系列小更新）的简体中文补丁。补丁占用英文语言槽，不修改 Unity 资源文件，也不包含游戏本体。
+这是面向 **Mao's Legacy Steam 最新版 1.8.5**（并支持通用 IL 兼容模式适配同系列小更新）的简体中文补丁。补丁占用英文语言槽，零外部依赖（无需安装 BepInEx、Python 或 .NET SDK），不修改 Unity 资源文件，也不包含游戏本体。
 
 > [!IMPORTANT]
-> 请务必从右侧 **Releases** 页面下载正式发布的补丁压缩包（`MaoLegacyZH-*.zip`），**不要**下载仓库源码压缩包（`Source code`）。解压时请保留 `_MaoLegacyZhPatch` 和 `MaoLegacyZH` 子文件夹结构。
+> 请务必从右侧 **[Releases（最新版本）](https://github.com/A1wace-dev/maos-legacy-zh-cn/releases/latest)** 下载正式补丁压缩包 **`MaoLegacyZH-1.8.5-zh-CN-v2.zip`**，**不要**下载仓库源码压缩包（`Source code`）。
 
-当前版本处理了 24 个英文 TextAsset、2375 条程序集字符串与 7245 条运行时显示映射，采用索引化 O(1) 翻译缓存与 8 字节滚动锚点检索（`anchors.map` 从 41.6 MB 压缩至 448 KB），显著消除运行时轮询卡顿；同时修复了 TMP 镜像残影、IMGUI 默认字号过大、短词碎片误替换与含空格/单引号路径无法安装等问题。
+## 安装与卸载
 
-## 安装
+### 安装步骤（Windows 10/11）
 
-1. 从 [Releases](https://github.com/A1wace-dev/maos-legacy-zh-cn/releases) 下载 `MaoLegacyZH-1.8.5-zh-CN-v2.zip`。
-2. 关闭正在运行的游戏，将压缩包内**全部文件和文件夹**解压复制到 `China.exe` 所在的游戏根目录（例如 `...\steamapps\common\Mao's Legacy\`）。
-3. 双击 `安装汉化.cmd`，看到“汉化安装完成！”后启动游戏。
+1. 从 [最新 Release 页面](https://github.com/A1wace-dev/maos-legacy-zh-cn/releases/latest) 下载 `MaoLegacyZH-1.8.5-zh-CN-v2.zip`。
+2. 确保游戏 `China.exe` 已完全关闭，将压缩包内**全部文件和文件夹**完整解压复制到游戏根目录（即 `China.exe` 所在文件夹，例如 `...\steamapps\common\Mao's Legacy\`）。解压后目录结构应包含：
+   ```text
+   Mao's Legacy/
+   ├── China.exe
+   ├── China_Data/
+   ├── 安装汉化.cmd
+   ├── 卸载汉化.cmd
+   ├── 使用说明.txt
+   ├── _MaoLegacyZhPatch/
+   └── MaoLegacyZH/
+   ```
+3. 双击 `安装汉化.cmd`，等待提示 **“汉化安装完成！”** 后即可启动游戏。
 
-设置页仍显示“英语”（或中文提示）属于正常现象，因为补丁占用英文语言槽，请保持不要切换。安装器会自动识别原版 1.8.5 程序集；如遇到 32/64 位构建差异或 Steam 小更新，会启用通用 IL 兼容模式并在确认核心钩子完整后安全写入，同时自动备份原版（`*.original`）。如 Steam 后续更新游戏，重新运行一次 `安装汉化.cmd` 即可自动基于新版程序集重新备份并注入。
+> [!NOTE]
+> - 游戏设置页中语言显示为“英语”属于正常现象（补丁占用英文槽），请保持不要切换。
+> - 安装器会自动解除 Windows 浏览器下载可能附带的锁定标记（`Unblock-File`），并完整兼容含空格、括号或单引号的目录路径（如默认目录 `Mao's Legacy`）。
+> - 安装前会自动备份原版程序集（`*.original`）；若后续 Steam 更新了游戏，重新运行一次 `安装汉化.cmd` 即可自动基于新版程序集重新备份并注入。
 
-其他同时修改以下文件的模组不能与本补丁同时使用：
+### 卸载步骤
+
+关闭游戏后，双击游戏根目录中的 `卸载汉化.cmd` 即可恢复原版程序集并清理汉化数据，**不会改动或删除 `NewData` 存档**。
+
+### 模组兼容性
+
+其他同时修改以下三个程序集的模组不能与本补丁混用：
 
 - `Assembly-CSharp.dll`
 - `Assembly-CSharp-firstpass.dll`
 - `NewResolutionDialog.dll`
 
-## 卸载
+## v2 版本特性与质量保证
 
-关闭游戏后，双击 `卸载汉化.cmd` 即可恢复安装前保存的原版程序集并清理汉化数据，不会删除 `NewData` 存档。
+- **全量文案精校与润色**：覆盖全部 **24 份英文 TextAsset（4,421 行）**、**2,375 条程序集托管字符串** 与 **454 条场景 UI 词条**（总计 7,250 条/行，完成 2,000+ 处纠错与润色），静态审计硬错误与疑似残留均为 0。
+- **高性能运行时引擎（`ZhRuntime`）**：引入 O(1) 翻译缓存与 8 字节滚动哈希锚点索引，`anchors.map` 从 41.6 MB 压缩至 448 KB（整包解压体积从 47.75 MB 降至 6.50 MB），显著消除轮询卡顿并自动清理已销毁对象。
+- **显示与交互稳定性**：修复 TMP 镜像文本清空/切换数字时的残影与越界问题；为 IMGUI 独立配置 14pt 动态字体避免按钮撑大；在片段替换时加入富文本标签与英文词边界保护，杜绝短词误替换正文；逻辑层保持英文原值，保障按钮、存档与事件分支正常交互。
+- **实机验证**：已在 Windows 实机 Steam 原版 1.8.5 环境下完成安装、启动、实际游玩与卸载验证。
 
-## 构建
+## 常见问题
 
-需要 Python 3.10+ 与 .NET SDK（无需安装 BepInEx，也无需提前准备 Unity 编辑器）。仓库内置了与 Mao's Legacy 1.8.5 二进制签名一致的编译期 Unity 引用桩（`runtime_patch/UnityStubs/`），可直接一键完成全量构建、翻译审计与发布包打包：
+- **提示找不到 `_MaoLegacyZhPatch\install.ps1` 或缺少 `strings.map`？**
+  请确认下载的是 Releases 附件中的 `MaoLegacyZH-*.zip`（而非 `Source code` 源码包），且已保留完整文件夹结构解压到 `China.exe` 同级目录，不要多套一层子文件夹。
+- **如何反馈漏译、误译或界面排版问题？**
+  欢迎提交 [Issue](https://github.com/A1wace-dev/maos-legacy-zh-cn/issues)，附上问题截图、事件名称和复现步骤即可。
+
+## 构建（开发者）
+
+需要 Python 3.10+ 与 .NET SDK（无需 Unity 编辑器）。仓库内置与 Mao's Legacy 1.8.5 二进制签名一致的编译期 Unity 引用桩（`runtime_patch/UnityStubs/`），可直接一键完成编译、双项翻译审计、隐私与编码校验并生成发布包：
 
 ```bash
 python tools/build_release_patch.py
 ```
 
-如果本地有游戏目录，也可以显式传入游戏路径以直接链接真实 `China_Data/Managed`：
+如本地有 Steam 游戏目录，也可传入 `--game-dir` 直接链接真实 `China_Data/Managed`：
 
 ```powershell
-python tools\build_release_patch.py --game-dir "C:\Games\Mao's Legacy"
+python tools\build_release_patch.py --game-dir "C:\Program Files (x86)\Steam\steamapps\common\Mao's Legacy"
 ```
 
 单独运行各步骤：
@@ -49,4 +78,4 @@ python tools\audit_managed_translations.py --english
 python tools\audit_visible_english.py
 ```
 
-`MaoLegacyZh.Patcher` 在修改 IL 前会执行宏展开/优化（`SimplifyMacros` / `OptimizeMacros`）并检测目标程序集是否已注入，确保重复安装不会叠加修改、游戏更新后不会用旧备份覆盖新版程序集。运行时在逻辑层保持英文原值，只在 TextAsset、TextMesh、UI.Text、TextMeshPro 和 IMGUI 的显示边界替换为简体中文，避免汉化破坏按钮判断、存档或事件分支。
+仓库也配置了手动触发的 GitHub Actions 工作流（`.github/workflows/build-release.yml`），可在云端自动完成构建、审计并上传 Draft Release 压缩包。
